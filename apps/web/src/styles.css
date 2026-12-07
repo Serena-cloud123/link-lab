@@ -1370,3 +1370,69 @@ h3 {
     opacity: 0 !important;
   }
 }
+
+/* ==========================================================================
+   Day 3 — 三分钟引导实验入口与预测
+   ========================================================================== */
+
+.intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.guided-panel {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.guided-back {
+  width: auto;
+}
+
+.guided-question {
+  margin: 0 0 18px;
+  padding: 0;
+  border: 0;
+}
+
+.guided-question legend {
+  margin: 0 0 12px;
+  padding: 0;
+  font-size: 1.05rem;
+  color: #9fd8c8;
+}
+
+.guided-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guided-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.guided-option input[type="radio"] {
+  accent-color: #7fc8b5;
+}
+
+/* 原生 radio 已用可见选中态，去掉 quiz-option 的勾选符号，避免重复提示。 */
+.guided-option.active::before {
+  content: none;
+}
+
+.guided-option:focus-within {
+  outline: 2px solid #7fc8b5;
+  outline-offset: 2px;
+}
+
+.guided-submit {
+  margin-top: 4px;
+}
+
+.guided-panel .notice {
+  margin-top: 16px;
+}

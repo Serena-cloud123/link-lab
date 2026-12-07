@@ -36,10 +36,11 @@ import {
   BaselineComparisonPanel,
   type BaselineSnapshot
 } from "./components/BaselineComparisonPanel";
+import { GuidedExperiment } from "./components/GuidedExperiment";
 import { derivePlaybackView } from "./playback";
 import { oValueText, tValueText } from "./labels";
 
-type PageId = "intro" | "workbench" | "records";
+type PageId = "intro" | "workbench" | "records" | "guided";
 type Conditions = { O: OValue; T: TValue };
 
 const pages: Array<{ id: PageId; label: string }> = [
@@ -1243,15 +1244,26 @@ export default function App() {
           <li>区分“检测到请求”和“阻断了请求”。</li>
           <li>解释阻断一条路径后，为什么仍可能存在另一条路径。</li>
         </ol>
-        <button
-          type="button"
-          className="run-button enter"
-          onClick={() => setPage("workbench")}
-        >
-          进入沙盘工作台
-        </button>
+        <div className="intro-actions">
+          <button
+            type="button"
+            className="run-button enter"
+            onClick={() => setPage("guided")}
+          >
+            开始三分钟引导实验
+          </button>
+          <button
+            type="button"
+            className="run-button enter"
+            onClick={() => setPage("workbench")}
+          >
+            进入沙盘工作台
+          </button>
+        </div>
       </section>
     );
+  } else if (page === "guided") {
+    content = <GuidedExperiment onExit={() => setPage("intro")} />;
   } else {
     const ready = scenarioState.scenario;
     const preset =
