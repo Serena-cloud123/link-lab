@@ -49,7 +49,7 @@
 
 ### 实施记录
 
-Trae 修改了 `App.tsx`、`GuidedExperiment.tsx`、`styles.css` 和 `Guided.test.tsx`。实现提交号待填写。
+Trae 修改了 `App.tsx`、`GuidedExperiment.tsx`、`styles.css` 和 `Guided.test.tsx`。实现提交为 `6d5444f`。
 
 
 ### 命令验收
@@ -64,6 +64,7 @@ Trae 修改了 `App.tsx`、`GuidedExperiment.tsx`、`styles.css` 和 `Guided.tes
 - **成功对照通过。** 选择「不会」并提交后，Network 截图显示两条 `POST /api/evaluations` 均返回 200，页面保留「你的预测：不会」，告警从 0 条变为 2 条，A、B 两条路径均到达模拟数据。
 - **失败重试通过。** 返回首页后重新进入实验，在 Network 中切换为「脱机」并提交预测。用户确认页面保留预测、显示重试；切回「不节流」后点击重试，完整对照出现，预测保持原值。
 
-### 待完成
+### Trae 对话归档
 
-- Trae 对话归档：待模块验收后导出。
+- [第 05 条链原始对话](../evidence/iterations/05_原始对话_国赛Day1-4.md)
+- [第 05 条链整理稿](../evidence/iterations/05_引导实验入口与同条件对照.md)
