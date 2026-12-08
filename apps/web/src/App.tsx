@@ -1263,7 +1263,14 @@ export default function App() {
       </section>
     );
   } else if (page === "guided") {
-    content = <GuidedExperiment onExit={() => setPage("intro")} />;
+    // 前置的 loading / error 分支已把 scenarioState 收窄为 ready，
+    // 此处 scenario 是 Scenario，无需非空断言。
+    content = (
+      <GuidedExperiment
+        scenario={scenarioState.scenario}
+        onExit={() => setPage("intro")}
+      />
+    );
   } else {
     const ready = scenarioState.scenario;
     const preset =

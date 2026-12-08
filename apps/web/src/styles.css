@@ -1436,3 +1436,30 @@ h3 {
 .guided-panel .notice {
   margin-top: 16px;
 }
+
+/* ==========================================================================
+   Day 4 — 同条件对照与失败重试
+   ========================================================================== */
+
+.guided-loading {
+  color: #9fd8c8;
+}
+
+.guided-error {
+  margin-top: 16px;
+}
+
+.guided-retry {
+  margin-top: 8px;
+}
+
+.guided-compare-map {
+  margin: 12px 0 4px;
+  color: #9fd8c8;
+  font-weight: 600;
+}
+
+.guided-summary {
+  margin-top: 12px;
+  font-weight: 600;
+}
