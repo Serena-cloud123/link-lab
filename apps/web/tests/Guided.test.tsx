@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RunInput, RunResult, Scenario } from "@link-lab/contracts";
+import type { PathEvent, RunInput, RunResult, Scenario } from "@link-lab/contracts";
 import App from "../src/App";
 
 vi.mock("../src/api", () => ({
@@ -78,12 +78,128 @@ const baselineResult: RunResult = {
   pathResults: reachedPaths,
   alertCount: 0
 };
+/**
+ * 预设 A + D3 的真实事件顺序：A1/A2(告警)/A3(到达)/B1/B2/B3/B4(告警)/B5(到达)。
+ * 证据题只读取这份开启告警组的结果。
+ */
+const alertEvents: PathEvent[] = [
+  {
+    eventIndex: 0,
+    pathId: "A",
+    stepId: "A1",
+    fromNodeId: "N1",
+    toNodeId: "N2",
+    outcome: "passed",
+    conditionChecks: []
+  },
+  {
+    eventIndex: 1,
+    pathId: "A",
+    stepId: "A2",
+    fromNodeId: "N2",
+    toNodeId: "N3",
+    outcome: "passed",
+    conditionChecks: [],
+    alert: {
+      defenseId: "D3",
+      interfaceNodeId: "N3",
+      reason: "请求到达敏感接口 N3，D3 已记录告警"
+    }
+  },
+  {
+    eventIndex: 2,
+    pathId: "A",
+    stepId: "A3",
+    fromNodeId: "N3",
+    toNodeId: "N7",
+    outcome: "data-arrived",
+    conditionChecks: [
+      {
+        id: "D1",
+        actualValue: false,
+        satisfied: true,
+        reason: "D1 未开启，请求继续前往报名明细"
+      }
+    ]
+  },
+  {
+    eventIndex: 3,
+    pathId: "B",
+    stepId: "B1",
+    fromNodeId: "N1",
+    toNodeId: "N2",
+    outcome: "passed",
+    conditionChecks: []
+  },
+  {
+    eventIndex: 4,
+    pathId: "B",
+    stepId: "B2",
+    fromNodeId: "N2",
+    toNodeId: "N4",
+    outcome: "passed",
+    conditionChecks: [
+      {
+        id: "O",
+        actualValue: "open",
+        satisfied: true,
+        reason: "诊断页面对普通账号开放，可继续访问"
+      }
+    ]
+  },
+  {
+    eventIndex: 5,
+    pathId: "B",
+    stepId: "B3",
+    fromNodeId: "N4",
+    toNodeId: "N5",
+    outcome: "passed",
+    conditionChecks: []
+  },
+  {
+    eventIndex: 6,
+    pathId: "B",
+    stepId: "B4",
+    fromNodeId: "N5",
+    toNodeId: "N6",
+    outcome: "passed",
+    conditionChecks: [],
+    alert: {
+      defenseId: "D3",
+      interfaceNodeId: "N6",
+      reason: "请求到达敏感接口 N6，D3 已记录告警"
+    }
+  },
+  {
+    eventIndex: 7,
+    pathId: "B",
+    stepId: "B5",
+    fromNodeId: "N6",
+    toNodeId: "N7",
+    outcome: "data-arrived",
+    conditionChecks: [
+      {
+        id: "T",
+        actualValue: "granted",
+        satisfied: true,
+        reason: "服务令牌持有报名明细读取权限"
+      },
+      {
+        id: "D2",
+        actualValue: false,
+        satisfied: true,
+        reason: "D2 未开启，服务令牌权限未收紧"
+      }
+    ]
+  }
+];
 const alertResult: RunResult = {
-  events: [],
+  events: alertEvents,
   pathResults: reachedPaths,
   alertCount: 2
 };
 const SUMMARY_TEXT = "告警从 0 条变为 2 条，A、B 都仍到达模拟数据。";
+const EVIDENCE_PROMPT = "请选择一条能证明仍有请求到达模拟数据的事件。";
 
 async function openGuided() {
   render(<App />);
@@ -97,6 +213,18 @@ async function openGuided() {
 function selectAndSubmit() {
   fireEvent.click(screen.getByRole("radio", { name: "会" }));
   fireEvent.click(screen.getByRole("button", { name: "提交预测" }));
+}
+
+/** 完成预测与对照，停在证据题。 */
+async function reachEvidence() {
+  await openGuided();
+  selectAndSubmit();
+  await screen.findByText(SUMMARY_TEXT);
+}
+
+/** 证据反馈区（aria-label="证据反馈"，role="status"）。 */
+function evidenceFeedback() {
+  return screen.getByLabelText("证据反馈");
 }
 
 describe("引导实验 · 入口与预测", () => {
@@ -143,6 +271,7 @@ describe("引导实验 · 入口与预测", () => {
     fireEvent.click(screen.getByRole("radio", { name: "会" }));
 
     expect(postEvaluationMock).not.toHaveBeenCalled();
+    expect(screen.queryByText(EVIDENCE_PROMPT)).not.toBeInTheDocument();
   });
 
   it("提交后锁定首次预测", async () => {
@@ -278,6 +407,70 @@ describe("引导实验 · 入口与预测", () => {
     ).toBeDisabled();
     expect(screen.queryByText("你的预测：")).not.toBeInTheDocument();
     expect(screen.queryByText(/同条件对比/)).not.toBeInTheDocument();
+    expect(screen.queryByText(EVIDENCE_PROMPT)).not.toBeInTheDocument();
     expect(screen.queryByText(/推演失败/)).not.toBeInTheDocument();
+  });
+
+  it("两条数据到达事件分别可作为有效证据", async () => {
+    await reachEvidence();
+
+    fireEvent.click(screen.getByRole("button", { name: /#2 · 路径 A · A3/ }));
+    expect(screen.getByLabelText("证据反馈")).toHaveTextContent(
+      "这是有效证据"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /#7 · 路径 B · B5/ }));
+    expect(screen.getByLabelText("证据反馈")).toHaveTextContent(
+      "这是有效证据"
+    );
+  });
+
+  it("错选告警或其他事件后可以改选正确证据", async () => {
+    await reachEvidence();
+
+    // 告警事件：只说明检测到请求，引导继续寻找数据到达事件。
+    fireEvent.click(screen.getByRole("button", { name: /#1 · 路径 A · A2/ }));
+    expect(evidenceFeedback()).toHaveTextContent(
+      "这条事件说明检测到了请求。请再找一条显示数据已到达的事件。"
+    );
+
+    // 普通事件：提示结论有限。
+    fireEvent.click(screen.getByRole("button", { name: /#3 · 路径 B · B1/ }));
+    expect(evidenceFeedback()).toHaveTextContent(
+      "这条事件支持的结论有限。请再找一条显示数据已到达的事件。"
+    );
+
+    // 改选正确证据后可恢复有效反馈。
+    fireEvent.click(screen.getByRole("button", { name: /#2 · 路径 A · A3/ }));
+    expect(evidenceFeedback()).toHaveTextContent("这是有效证据");
+  });
+
+  it("选择事件同步更新画布锚点与事件说明，且不新增推演请求", async () => {
+    await reachEvidence();
+    expect(postEvaluationMock).toHaveBeenCalledTimes(2);
+
+    // 原生 button 可获得焦点，键盘可选中。
+    const a2 = screen.getByRole("button", { name: /#1 · 路径 A · A2/ });
+    a2.focus();
+    expect(a2).toHaveFocus();
+    fireEvent.click(a2);
+    expect(
+      screen.getByText("当前事件：路径 A · A2 · 请求进入下一步（模拟）")
+    ).toBeInTheDocument();
+    expect(screen.getByText("#1 · 路径 A · A2")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /#2 · 路径 A · A3/ }));
+    expect(
+      screen.getByText("当前事件：路径 A · A3 · 数据到达")
+    ).toBeInTheDocument();
+    expect(screen.getByText("#2 · 路径 A · A3")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /#7 · 路径 B · B5/ }));
+    expect(
+      screen.getByText("当前事件：路径 B · B5 · 数据到达")
+    ).toBeInTheDocument();
+    expect(screen.getByText("#7 · 路径 B · B5")).toBeInTheDocument();
+
+    expect(postEvaluationMock).toHaveBeenCalledTimes(2);
   });
 });

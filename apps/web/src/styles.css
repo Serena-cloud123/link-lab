@@ -1463,3 +1463,64 @@ h3 {
   margin-top: 12px;
   font-weight: 600;
 }
+
+/* ==========================================================================
+   Day 5 — 证据选择与事件定位
+   ========================================================================== */
+
+.guided-evidence {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid #2c3b49;
+}
+
+.guided-evidence h2 {
+  margin: 0 0 8px;
+  font-size: 1.1rem;
+}
+
+.guided-evidence-prompt {
+  margin: 0 0 12px;
+  color: #9fd8c8;
+  font-weight: 600;
+}
+
+.evidence-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evidence-feedback {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #2c3b49;
+}
+
+.evidence-feedback-correct {
+  border-color: #7fc8b5;
+  background: rgba(127, 200, 181, 0.12);
+}
+
+.evidence-feedback-alert {
+  border-color: #d4a05a;
+  background: rgba(212, 160, 90, 0.12);
+}
+
+.evidence-feedback-other {
+  border-color: #5a6a7a;
+  background: rgba(90, 106, 122, 0.18);
+}
+
+.guided-graph {
+  margin-top: 16px;
+}
+
+.guided-graph .graph-container {
+  height: 420px;
+}
+
+.guided-graph .current-event {
+  margin-top: 16px;
+}

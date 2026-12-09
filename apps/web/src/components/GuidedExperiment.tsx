@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { RunInput, RunResult, Scenario } from "@link-lab/contracts";
+import type { PathEvent, RunInput, RunResult, Scenario } from "@link-lab/contracts";
 import { postEvaluation } from "../api";
+import { stepOutcomeText } from "../labels";
+import { derivePlaybackView } from "../playback";
 import {
   BaselineComparisonPanel,
   type BaselineSnapshot
 } from "./BaselineComparisonPanel";
+import { CurrentEventPanel } from "./CurrentEventPanel";
+import { ScenarioGraph } from "./ScenarioGraph";
 
 type Prediction = "yes" | "no";
 type Phase = "predict" | "loading" | "success" | "error";
@@ -40,6 +44,31 @@ function matchesExpected(baseline: RunResult, current: RunResult): boolean {
   );
 }
 
+type EvidenceFeedback = { kind: "correct" | "alert" | "other"; text: string };
+
+/**
+ * 证据反馈只按所选事件自身字段派生，不重新执行任何路径判定：
+ * data-arrived 为有效证据；带 alert 的事件只说明检测到请求；其余说明结论有限。
+ */
+function evidenceFeedbackOf(event: PathEvent): EvidenceFeedback {
+  if (event.outcome === "data-arrived") {
+    return {
+      kind: "correct",
+      text: "这是有效证据：该事件显示报名明细已到达模拟数据。"
+    };
+  }
+  if (event.alert) {
+    return {
+      kind: "alert",
+      text: "这条事件说明检测到了请求。请再找一条显示数据已到达的事件。"
+    };
+  }
+  return {
+    kind: "other",
+    text: "这条事件支持的结论有限。请再找一条显示数据已到达的事件。"
+  };
+}
+
 export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
   const [prediction, setPrediction] = useState<Prediction | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -48,6 +77,10 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
   const [currentInput, setCurrentInput] = useState<RunInput | null>(null);
   const [currentResult, setCurrentResult] = useState<RunResult | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
+  // 证据题所选事件的 events 数组下标；画布与事件说明共用这一个下标。
+  const [selectedEventIndex, setSelectedEventIndex] = useState<number | null>(
+    null
+  );
 
   // 同步拦截连点：state（submitted）在同一 tick 尚未更新，不足以挡住第二次点击。
   const inFlightRef = useRef(false);
@@ -92,6 +125,8 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
     inFlightRef.current = true;
     setPhase("loading");
     setErrorMessage("");
+    // 新一轮推演：上一轮的事件选择与反馈一并失效。
+    setSelectedEventIndex(null);
     const round = (roundRef.current += 1);
 
     Promise.all([
@@ -134,6 +169,23 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
   function handleRetry() {
     runRound();
   }
+
+  function nodeLabel(id: string): string {
+    return scenario.nodes.find((node) => node.id === id)?.label ?? id;
+  }
+
+  // 画布视图与事件说明共用同一份 currentResult 和同一个数组下标。
+  const selectedEvent =
+    selectedEventIndex !== null && currentResult
+      ? currentResult.events[selectedEventIndex] ?? null
+      : null;
+  const evidenceView =
+    selectedEventIndex !== null && currentResult
+      ? derivePlaybackView(currentResult, selectedEventIndex)
+      : null;
+  const evidenceFeedback = selectedEvent
+    ? evidenceFeedbackOf(selectedEvent)
+    : null;
 
   return (
     <section className="panel guided-panel" aria-labelledby="guided-title">
@@ -223,6 +275,74 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
             <p className="guided-summary">
               告警从 0 条变为 2 条，A、B 都仍到达模拟数据。
             </p>
+          ) : null}
+
+          {currentResult.events.length > 0 ? (
+            <section
+              className="guided-evidence"
+              aria-labelledby="guided-evidence-title"
+            >
+              <h2 id="guided-evidence-title">证据题</h2>
+              <p className="guided-evidence-prompt">
+                请选择一条能证明仍有请求到达模拟数据的事件。
+              </p>
+              <div
+                className="evidence-options"
+                role="group"
+                aria-label="候选事件"
+              >
+                {currentResult.events.map((event, index) => {
+                  const selected = selectedEventIndex === index;
+                  return (
+                    <button
+                      key={event.eventIndex}
+                      type="button"
+                      className={`quiz-option evidence-option ${
+                        selected ? "active" : ""
+                      }`}
+                      aria-pressed={selected}
+                      onClick={() => setSelectedEventIndex(index)}
+                    >
+                      #{event.eventIndex} · 路径 {event.pathId} · {event.stepId} ·{" "}
+                      {stepOutcomeText[event.outcome]}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {evidenceFeedback ? (
+                <p
+                  className={`evidence-feedback evidence-feedback-${evidenceFeedback.kind}`}
+                  role="status"
+                  aria-label="证据反馈"
+                >
+                  {evidenceFeedback.text}
+                </p>
+              ) : (
+                <p className="hint">
+                  选中任一事件后，这里会说明它能否支持首题结论。
+                </p>
+              )}
+
+              <div className="guided-graph">
+                <ScenarioGraph
+                  scenario={scenario}
+                  view={evidenceView}
+                  animationsEnabled={false}
+                />
+                {selectedEvent && selectedEventIndex !== null ? (
+                  <CurrentEventPanel
+                    result={currentResult}
+                    eventIndex={selectedEventIndex}
+                    nodeLabel={nodeLabel}
+                  />
+                ) : (
+                  <p className="hint">
+                    选择事件后，画布会定位到对应步骤并显示事件说明。
+                  </p>
+                )}
+              </div>
+            </section>
           ) : null}
         </>
       ) : null}
