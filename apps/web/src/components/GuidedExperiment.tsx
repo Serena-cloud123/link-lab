@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { PathEvent, RunInput, RunResult, Scenario } from "@link-lab/contracts";
+import type {
+  PathEvent,
+  PathResult,
+  RunInput,
+  RunResult,
+  Scenario
+} from "@link-lab/contracts";
 import { postEvaluation } from "../api";
-import { stepOutcomeText } from "../labels";
+import { oValueText, stepOutcomeText, tValueText } from "../labels";
 import { derivePlaybackView } from "../playback";
 import {
   BaselineComparisonPanel,
@@ -12,6 +18,14 @@ import { ScenarioGraph } from "./ScenarioGraph";
 
 type Prediction = "yes" | "no";
 type Phase = "predict" | "loading" | "success" | "error";
+type MigrationQuestionId = "alert" | "arrival";
+type MigrationAnswers = Record<MigrationQuestionId, Prediction | null>;
+type MigrationPhase = "idle" | "loading" | "success" | "error";
+
+const EMPTY_MIGRATION_ANSWERS: MigrationAnswers = {
+  alert: null,
+  arrival: null
+};
 
 type GuidedExperimentProps = {
   scenario: Scenario;
@@ -69,6 +83,34 @@ function evidenceFeedbackOf(event: PathEvent): EvidenceFeedback {
   };
 }
 
+/** 到达路径引用实际到达事件；阻断路径优先引用 firstBlockedStepId 的拒绝事件。 */
+function pathEvidenceEvent(
+  result: RunResult,
+  pathResult: PathResult
+): PathEvent | null {
+  if (pathResult.outcome === "reached") {
+    return (
+      result.events.find(
+        (event) =>
+          event.pathId === pathResult.pathId && event.outcome === "data-arrived"
+      ) ?? null
+    );
+  }
+  const rejected = result.events.filter(
+    (event) =>
+      event.pathId === pathResult.pathId && event.outcome === "rejected"
+  );
+  return (
+    rejected.find((event) => event.stepId === pathResult.firstBlockedStepId) ??
+    rejected[0] ??
+    null
+  );
+}
+
+function predictionText(value: Prediction): string {
+  return value === "yes" ? "会" : "不会";
+}
+
 export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
   const [prediction, setPrediction] = useState<Prediction | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -81,12 +123,27 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
   const [selectedEventIndex, setSelectedEventIndex] = useState<number | null>(
     null
   );
+  // 首次选出有效证据后一次性解锁；之后切换证据不影响迁移作答与请求。
+  const [migrationUnlocked, setMigrationUnlocked] = useState(false);
+  const [migrationAnswers, setMigrationAnswers] = useState<MigrationAnswers>(
+    EMPTY_MIGRATION_ANSWERS
+  );
+  const [migrationSubmitted, setMigrationSubmitted] = useState(false);
+  const [migrationPhase, setMigrationPhase] =
+    useState<MigrationPhase>("idle");
+  const [migrationResult, setMigrationResult] = useState<RunResult | null>(
+    null
+  );
+  const [migrationError, setMigrationError] = useState("");
 
   // 同步拦截连点：state（submitted）在同一 tick 尚未更新，不足以挡住第二次点击。
   const inFlightRef = useRef(false);
   // 单调递增的轮次标识：每发起一轮、每次卸载/退出都自增，
   // 旧轮次的成功/失败/finally 一律不得改动新一轮状态。
   const roundRef = useRef(0);
+  // 迁移题独立轨道：证据切换不触碰这两个 ref，退出/新对照才使其失效。
+  const migrationInFlightRef = useRef(false);
+  const migrationRoundRef = useRef(0);
 
   // 退出（卸载）时使当前轮次失效，丢弃路上的迟到响应。
   // React StrictMode 开发模式下 effect 会 mount→cleanup→mount，
@@ -94,12 +151,27 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
   useEffect(() => {
     return () => {
       roundRef.current += 1;
+      migrationRoundRef.current += 1;
+      migrationInFlightRef.current = false;
     };
   }, []);
+
+  function resetMigration() {
+    migrationRoundRef.current += 1;
+    migrationInFlightRef.current = false;
+    setMigrationUnlocked(false);
+    setMigrationAnswers(EMPTY_MIGRATION_ANSWERS);
+    setMigrationSubmitted(false);
+    setMigrationPhase("idle");
+    setMigrationResult(null);
+    setMigrationError("");
+  }
 
   function runRound() {
     if (inFlightRef.current) return;
 
+    // 新对照使上一轮证据与迁移结果一起失效，包括在途迁移响应。
+    resetMigration();
     const presetA = scenario.presets.find((item) => item.id === "A");
     if (!presetA) {
       // 找不到预设 A：明确报错，且本轮不发送任何推演请求。
@@ -170,6 +242,73 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
     runRound();
   }
 
+  function handleMigrationAnswer(
+    questionId: MigrationQuestionId,
+    value: Prediction
+  ) {
+    if (migrationSubmitted) return;
+    setMigrationAnswers((previous) => ({
+      ...previous,
+      [questionId]: value
+    }));
+  }
+
+  function runMigration() {
+    if (migrationInFlightRef.current) return;
+
+    const presetB = scenario.presets.find((item) => item.id === "B");
+    if (!presetB) {
+      setMigrationPhase("error");
+      setMigrationError("场景缺少预设 B，无法运行迁移推演。");
+      return;
+    }
+
+    const input: RunInput = {
+      scenarioId: scenario.id,
+      presetId: "B",
+      conditions: { O: presetB.conditions.O, T: presetB.conditions.T },
+      defenses: ["D1", "D3"]
+    };
+    const round = (migrationRoundRef.current += 1);
+    migrationInFlightRef.current = true;
+    setMigrationPhase("loading");
+    setMigrationError("");
+    setMigrationResult(null);
+
+    postEvaluation(input)
+      .then((result) => {
+        if (round !== migrationRoundRef.current) return;
+        setMigrationResult(result);
+        setMigrationPhase("success");
+      })
+      .catch((error: unknown) => {
+        if (round !== migrationRoundRef.current) return;
+        setMigrationPhase("error");
+        setMigrationError(
+          error instanceof Error ? error.message : String(error)
+        );
+      })
+      .finally(() => {
+        if (round === migrationRoundRef.current) {
+          migrationInFlightRef.current = false;
+        }
+      });
+  }
+
+  function handleMigrationSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (
+      migrationAnswers.alert === null ||
+      migrationAnswers.arrival === null ||
+      migrationSubmitted
+    ) {
+      return;
+    }
+    setMigrationSubmitted(true);
+    // 同步在途标记拦截同一 tick 的连点；失败后重试也走同一入口。
+    runMigration();
+  }
+
   function nodeLabel(id: string): string {
     return scenario.nodes.find((node) => node.id === id)?.label ?? id;
   }
@@ -186,6 +325,17 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
   const evidenceFeedback = selectedEvent
     ? evidenceFeedbackOf(selectedEvent)
     : null;
+  const presetB = scenario.presets.find((item) => item.id === "B") ?? null;
+  const migrationReady =
+    migrationAnswers.alert !== null && migrationAnswers.arrival !== null;
+  // 两项判定只读取迁移响应；固定场景的「会／不会」不写在页面代码里。
+  const migrationAlertActual =
+    migrationResult !== null && migrationResult.alertCount > 0;
+  const migrationArrivalActual =
+    migrationResult?.pathResults.some((path) => path.outcome === "reached") ??
+    false;
+  const migrationAlertEvents =
+    migrationResult?.events.filter((event) => event.alert) ?? [];
 
   return (
     <section className="panel guided-panel" aria-labelledby="guided-title">
@@ -301,7 +451,12 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
                         selected ? "active" : ""
                       }`}
                       aria-pressed={selected}
-                      onClick={() => setSelectedEventIndex(index)}
+                      onClick={() => {
+                        setSelectedEventIndex(index);
+                        if (event.outcome === "data-arrived") {
+                          setMigrationUnlocked(true);
+                        }
+                      }}
                     >
                       #{event.eventIndex} · 路径 {event.pathId} · {event.stepId} ·{" "}
                       {stepOutcomeText[event.outcome]}
@@ -342,6 +497,219 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
                   </p>
                 )}
               </div>
+            </section>
+          ) : null}
+
+          {migrationUnlocked ? (
+            <section
+              className="guided-migration"
+              aria-labelledby="guided-migration-title"
+            >
+              <h2 id="guided-migration-title">迁移题</h2>
+              <p className="guided-migration-intro">
+                换一组配置，独立判断告警和数据到达结果。
+              </p>
+              <p className="migration-config">
+                本题配置：{presetB?.label ?? "预设 B"} · O{" "}
+                {presetB ? oValueText[presetB.conditions.O] : "未知"} · T{" "}
+                {presetB ? tValueText[presetB.conditions.T] : "未知"} · 防御
+                D1、D3
+              </p>
+              {!presetB ? (
+                <p className="notice error" role="alert">
+                  场景缺少预设 B，无法运行迁移推演。
+                </p>
+              ) : null}
+
+              <form onSubmit={handleMigrationSubmit}>
+                <fieldset className="guided-question migration-question">
+                  <legend>是否会出现告警？</legend>
+                  <div className="guided-options migration-options">
+                    {PREDICTION_OPTIONS.map((option) => {
+                      const selected = migrationAnswers.alert === option.id;
+                      return (
+                        <label
+                          key={option.id}
+                          className={`quiz-option guided-option ${
+                            selected ? "active" : ""
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="migration-alert"
+                            value={option.id}
+                            checked={selected}
+                            disabled={migrationSubmitted}
+                            onChange={() =>
+                              handleMigrationAnswer("alert", option.id)
+                            }
+                          />
+                          <span>{option.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
+                <fieldset className="guided-question migration-question">
+                  <legend>是否仍有请求到达模拟数据？</legend>
+                  <div className="guided-options migration-options">
+                    {PREDICTION_OPTIONS.map((option) => {
+                      const selected = migrationAnswers.arrival === option.id;
+                      return (
+                        <label
+                          key={option.id}
+                          className={`quiz-option guided-option ${
+                            selected ? "active" : ""
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="migration-arrival"
+                            value={option.id}
+                            checked={selected}
+                            disabled={migrationSubmitted}
+                            onChange={() =>
+                              handleMigrationAnswer("arrival", option.id)
+                            }
+                          />
+                          <span>{option.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
+                <button
+                  type="submit"
+                  className="run-button migration-submit"
+                  disabled={
+                    !presetB || !migrationReady || migrationSubmitted
+                  }
+                >
+                  {migrationSubmitted ? "迁移判断已提交" : "提交迁移判断"}
+                </button>
+              </form>
+
+              {migrationPhase === "loading" ? (
+                <p className="notice migration-loading" role="status">
+                  正在运行迁移推演…
+                </p>
+              ) : null}
+
+              {migrationPhase === "error" ? (
+                <div className="notice error migration-error" role="alert">
+                  <p>迁移推演失败：{migrationError || "未知错误"}</p>
+                  <button
+                    type="button"
+                    className="run-button migration-retry"
+                    onClick={runMigration}
+                  >
+                    重试迁移推演
+                  </button>
+                </div>
+              ) : null}
+
+              {migrationPhase === "success" && migrationResult ? (
+                <div className="migration-feedback" aria-label="迁移反馈">
+                  <section
+                    className="migration-feedback-item"
+                    aria-label="告警判定"
+                  >
+                    <h3>是否会出现告警？</h3>
+                    <p>
+                      你的答案：{predictionText(migrationAnswers.alert!)}
+                    </p>
+                    <p>推演结果：{migrationAlertActual ? "会" : "不会"}</p>
+                    <p
+                      className={
+                        migrationAnswers.alert ===
+                        (migrationAlertActual ? "yes" : "no")
+                          ? "migration-judgement-correct"
+                          : "migration-judgement-incorrect"
+                      }
+                    >
+                      判定：
+                      {migrationAnswers.alert ===
+                      (migrationAlertActual ? "yes" : "no")
+                        ? "回答正确"
+                        : "回答错误"}
+                    </p>
+                    <p>告警总数：{migrationResult.alertCount} 条</p>
+                    <h4>事件依据</h4>
+                    {migrationAlertEvents.length > 0 ? (
+                      <ul className="migration-evidence-list">
+                        {migrationAlertEvents.map((event) => (
+                          <li key={event.eventIndex}>
+                            #{event.eventIndex} · 路径 {event.pathId} ·{" "}
+                            {event.stepId}
+                            {event.alert ? <> · {event.alert.reason}</> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>本次响应没有带告警的事件。</p>
+                    )}
+                  </section>
+
+                  <section
+                    className="migration-feedback-item"
+                    aria-label="到达判定"
+                  >
+                    <h3>是否仍有请求到达模拟数据？</h3>
+                    <p>
+                      你的答案：{predictionText(migrationAnswers.arrival!)}
+                    </p>
+                    <p>推演结果：{migrationArrivalActual ? "会" : "不会"}</p>
+                    <p
+                      className={
+                        migrationAnswers.arrival ===
+                        (migrationArrivalActual ? "yes" : "no")
+                          ? "migration-judgement-correct"
+                          : "migration-judgement-incorrect"
+                      }
+                    >
+                      判定：
+                      {migrationAnswers.arrival ===
+                      (migrationArrivalActual ? "yes" : "no")
+                        ? "回答正确"
+                        : "回答错误"}
+                    </p>
+                    <h4>事件依据</h4>
+                    <ul className="migration-path-evidence">
+                      {migrationResult.pathResults.map((pathResult) => {
+                        const evidence = pathEvidenceEvent(
+                          migrationResult,
+                          pathResult
+                        );
+                        return (
+                          <li key={pathResult.pathId}>
+                            <p>
+                              路径 {pathResult.pathId}：
+                              {pathResult.outcome === "reached"
+                                ? "已到达模拟数据"
+                                : "已阻断"}
+                            </p>
+                            {evidence ? (
+                              <p>
+                                事件依据：#{evidence.eventIndex} ·{" "}
+                                {evidence.stepId} ·{" "}
+                                {stepOutcomeText[evidence.outcome]}
+                              </p>
+                            ) : (
+                              <p>事件依据：响应中未返回对应事件。</p>
+                            )}
+                            {pathResult.outcome === "blocked" &&
+                            pathResult.blockedReason ? (
+                              <p>阻断原因：{pathResult.blockedReason}</p>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                </div>
+              ) : null}
             </section>
           ) : null}
         </>
