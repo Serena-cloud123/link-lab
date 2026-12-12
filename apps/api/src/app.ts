@@ -3,19 +3,27 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import type {
+  GuidedLearningRecord,
   LearningRecord,
   RunInput,
   RunRecord,
+  SaveGuidedLearningRequest,
   SaveLearningRequest,
   Scenario
 } from "@link-lab/contracts";
 import { evaluateRun } from "@link-lab/engine";
 import {
+  createGuidedLearningStore,
   createLearningStore,
   createRunStore,
   openRunDatabase,
   resolveDatabasePath
 } from "./db.ts";
+import {
+  InvalidGuidedEvidenceError,
+  buildGuidedLearningSnapshot,
+  guidedLearningRequestHash
+} from "./guided-learning.ts";
 import {
   EXPLANATION_SOURCE,
   EXPLANATION_VERSION,
@@ -74,6 +82,35 @@ const runInputSchema = {
   }
 };
 
+const guidedLearningInputSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "submissionId",
+    "scenarioId",
+    "scenarioVersion",
+    "prediction",
+    "evidenceEventIndex",
+    "migrationAnswers"
+  ],
+  properties: {
+    submissionId: { type: "string", format: "uuid" },
+    scenarioId: { type: "string", const: "campus-registration" },
+    scenarioVersion: { type: "integer", minimum: 1 },
+    prediction: { type: "string", enum: ["yes", "no"] },
+    evidenceEventIndex: { type: "integer", minimum: 0 },
+    migrationAnswers: {
+      type: "object",
+      additionalProperties: false,
+      required: ["alert", "arrival"],
+      properties: {
+        alert: { type: "string", enum: ["yes", "no"] },
+        arrival: { type: "string", enum: ["yes", "no"] }
+      }
+    }
+  }
+};
+
 /**
  * 学习记录提交体：只接收 runId、三题预测与可选恢复下标。
  * additionalProperties: false 会拒绝 answers / feedbacks 等越权字段，
@@ -120,6 +157,7 @@ export function buildServer(
   );
   const runStore = createRunStore(db);
   const learningStore = createLearningStore(db);
+  const guidedLearningStore = createGuidedLearningStore(db);
   let databaseClosed = false;
   app.addHook("onClose", async () => {
     if (databaseClosed) return;
@@ -139,6 +177,74 @@ export function buildServer(
     { schema: { body: runInputSchema } },
     async (request) => {
       return evaluateRun(scenario, request.body as RunInput);
+    }
+  );
+
+  app.post(
+    "/api/guided-learning",
+    { schema: { body: guidedLearningInputSchema } },
+    async (request, reply) => {
+      const body = request.body as SaveGuidedLearningRequest;
+      try {
+        const requestHash = guidedLearningRequestHash(body);
+        // 已保存提交优先于当前场景版本：相同重试永远返回原快照。
+        const existing = guidedLearningStore.findBySubmissionId(
+          body.submissionId
+        );
+        if (existing) {
+          if (existing.requestHash !== requestHash) {
+            return reply.code(409).send({
+              statusCode: 409,
+              error: "Conflict",
+              message: "提交标识已用于另一份实验内容"
+            });
+          }
+          return reply.code(200).send(existing.record);
+        }
+
+        // 只有首次保存才要求请求版本与当前场景一致。
+        if (body.scenarioVersion !== scenario.version) {
+          return reply.code(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: "场景版本已更新，请重新完成实验"
+          });
+        }
+
+        const snapshot = buildGuidedLearningSnapshot(scenario, body);
+        const record: GuidedLearningRecord = {
+          id: randomUUID(),
+          submissionId: body.submissionId,
+          savedAt: new Date().toISOString(),
+          scenarioId: scenario.id,
+          scenarioVersion: body.scenarioVersion,
+          ...snapshot
+        };
+        const stored = guidedLearningStore.insert(record, requestHash);
+        // 预查到写入之间可能被同标识请求抢先，最终以库中唯一行和指纹为准。
+        if (stored.requestHash !== requestHash) {
+          return reply.code(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: "提交标识已用于另一份实验内容"
+          });
+        }
+        return reply.code(stored.created ? 201 : 200).send(stored.record);
+      } catch (error) {
+        if (error instanceof InvalidGuidedEvidenceError) {
+          return reply.code(400).send({
+            statusCode: 400,
+            error: "Bad Request",
+            message: error.message
+          });
+        }
+        request.log.error(error);
+        return reply.code(500).send({
+          statusCode: 500,
+          error: "Internal Server Error",
+          message: "保存引导学习记录失败"
+        });
+      }
     }
   );
 

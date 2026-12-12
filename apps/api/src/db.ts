@@ -3,6 +3,8 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import type {
+  GuidedLearningRecord,
+  GuidedLearningSnapshot,
   LearningFeedback,
   LearningQuestion,
   LearningQuestionId,
@@ -40,6 +42,18 @@ const LEARNING_TABLE_SQL = `
     predictions_json TEXT NOT NULL,
     feedbacks_json TEXT NOT NULL,
     resumed_event_index INTEGER
+  )
+`;
+
+const GUIDED_LEARNING_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS guided_learning_records (
+    id TEXT PRIMARY KEY,
+    submission_id TEXT NOT NULL UNIQUE,
+    request_hash TEXT NOT NULL,
+    saved_at TEXT NOT NULL,
+    scenario_id TEXT NOT NULL,
+    scenario_version INTEGER NOT NULL,
+    snapshot_json TEXT NOT NULL
   )
 `;
 
@@ -116,6 +130,32 @@ const SELECT_LEARNING_BY_RUN_SQL = `
   WHERE run_id = ?
 `;
 
+const INSERT_GUIDED_LEARNING_SQL = `
+  INSERT INTO guided_learning_records (
+    id,
+    submission_id,
+    request_hash,
+    saved_at,
+    scenario_id,
+    scenario_version,
+    snapshot_json
+  ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(submission_id) DO NOTHING
+`;
+
+const SELECT_GUIDED_LEARNING_BY_SUBMISSION_SQL = `
+  SELECT
+    id,
+    submission_id,
+    request_hash,
+    saved_at,
+    scenario_id,
+    scenario_version,
+    snapshot_json
+  FROM guided_learning_records
+  WHERE submission_id = ?
+`;
+
 /**
  * 默认库位置由 import.meta.url 推导：
  * apps/api/src/db.ts 与 apps/api/dist/db.js 向上三级都是仓库根，
@@ -143,6 +183,7 @@ export function openRunDatabase(dbPath: string): DatabaseSync {
   const db = new DatabaseSync(dbPath);
   db.exec(RUNS_TABLE_SQL);
   db.exec(LEARNING_TABLE_SQL);
+  db.exec(GUIDED_LEARNING_TABLE_SQL);
   return db;
 }
 
@@ -292,6 +333,98 @@ export function createLearningStore(db: DatabaseSync): LearningStore {
     findByRunId(runId: string): LearningRecord | undefined {
       const row = selectStatement.get(runId) as LearningRow | undefined;
       return row ? parseLearningRow(row) : undefined;
+    }
+  };
+}
+
+/* ---------- 引导实验聚合快照 ---------- */
+
+export interface StoredGuidedLearningRecord {
+  record: GuidedLearningRecord;
+  requestHash: string;
+}
+
+export interface GuidedLearningStore {
+  findBySubmissionId(
+    submissionId: string
+  ): StoredGuidedLearningRecord | undefined;
+  insert(
+    record: GuidedLearningRecord,
+    requestHash: string
+  ): StoredGuidedLearningRecord & { created: boolean };
+}
+
+interface GuidedLearningRow {
+  id: string;
+  submission_id: string;
+  request_hash: string;
+  saved_at: string;
+  scenario_id: string;
+  scenario_version: number | bigint;
+  snapshot_json: string;
+}
+
+function parseGuidedLearningRow(
+  row: GuidedLearningRow
+): StoredGuidedLearningRecord {
+  const snapshot = JSON.parse(row.snapshot_json) as GuidedLearningSnapshot;
+  return {
+    requestHash: row.request_hash,
+    record: {
+      id: row.id,
+      submissionId: row.submission_id,
+      savedAt: row.saved_at,
+      scenarioId: row.scenario_id,
+      scenarioVersion: Number(row.scenario_version),
+      ...snapshot
+    }
+  };
+}
+
+export function createGuidedLearningStore(
+  db: DatabaseSync
+): GuidedLearningStore {
+  const insertStatement = db.prepare(INSERT_GUIDED_LEARNING_SQL);
+  const selectStatement = db.prepare(
+    SELECT_GUIDED_LEARNING_BY_SUBMISSION_SQL
+  );
+
+  function findBySubmissionId(
+    submissionId: string
+  ): StoredGuidedLearningRecord | undefined {
+    const row = selectStatement.get(submissionId) as
+      | GuidedLearningRow
+      | undefined;
+    return row ? parseGuidedLearningRow(row) : undefined;
+  }
+
+  return {
+    findBySubmissionId,
+    insert(record, requestHash) {
+      const snapshot: GuidedLearningSnapshot = {
+        prediction: record.prediction,
+        baseline: record.baseline,
+        alert: record.alert,
+        evidence: record.evidence,
+        migration: record.migration
+      };
+      const result = insertStatement.run(
+        record.id,
+        record.submissionId,
+        requestHash,
+        record.savedAt,
+        record.scenarioId,
+        record.scenarioVersion,
+        JSON.stringify(snapshot)
+      );
+      // 唯一冲突后也必须读回，调用方才知应返回原记录还是报告内容冲突。
+      const stored = findBySubmissionId(record.submissionId);
+      if (!stored) {
+        throw new Error(
+          `引导学习记录写入后读取失败：submissionId=${record.submissionId}`
+        );
+      }
+      return { ...stored, created: Number(result.changes) === 1 };
     }
   };
 }

@@ -136,3 +136,4 @@ export type { RunRecord, RunSnapshot, SaveRunResponse } from "./records.js";
 export type { RunSummary, ListRunsResponse } from "./runs.js";
 export type { LearningEngineEvidence, LearningFeedback, LearningOption, LearningQuestion, LearningQuestionConfig, LearningQuestionId, LearningRecord, ListLearningQuestionsResponse, SaveLearningRequest, SaveLearningResponse } from "./learning.js";
 export type { VerifyRunResponse, VerifyStatus } from "./verify.js";
+export type { GuidedLearningRecord, GuidedLearningSnapshot, GuidedMigrationAnswers, GuidedMigrationFeedback, GuidedMigrationQuestionId, GuidedMigrationSnapshot, GuidedPrediction, GuidedRunSnapshot, SaveGuidedLearningRequest, SaveGuidedLearningResponse } from "./guided-learning.js";

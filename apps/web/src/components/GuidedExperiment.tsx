@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type {
+  GuidedLearningRecord,
   PathEvent,
   PathResult,
   RunInput,
   RunResult,
+  SaveGuidedLearningRequest,
   Scenario
 } from "@link-lab/contracts";
-import { postEvaluation } from "../api";
+import { postEvaluation, saveGuidedLearning } from "../api";
 import { oValueText, stepOutcomeText, tValueText } from "../labels";
 import { derivePlaybackView } from "../playback";
 import {
@@ -21,6 +23,11 @@ type Phase = "predict" | "loading" | "success" | "error";
 type MigrationQuestionId = "alert" | "arrival";
 type MigrationAnswers = Record<MigrationQuestionId, Prediction | null>;
 type MigrationPhase = "idle" | "loading" | "success" | "error";
+type SaveState =
+  | { status: "idle" }
+  | { status: "saving" }
+  | { status: "success"; record: GuidedLearningRecord }
+  | { status: "error"; message: string };
 
 const EMPTY_MIGRATION_ANSWERS: MigrationAnswers = {
   alert: null,
@@ -135,6 +142,10 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
     null
   );
   const [migrationError, setMigrationError] = useState("");
+  // 浏览下标与可保存证据分离：只有数据到达事件才更新后者。
+  const [latestValidEvidenceEventIndex, setLatestValidEvidenceEventIndex] =
+    useState<number | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>({ status: "idle" });
 
   // 同步拦截连点：state（submitted）在同一 tick 尚未更新，不足以挡住第二次点击。
   const inFlightRef = useRef(false);
@@ -144,6 +155,10 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
   // 迁移题独立轨道：证据切换不触碰这两个 ref，退出/新对照才使其失效。
   const migrationInFlightRef = useRef(false);
   const migrationRoundRef = useRef(0);
+  // 首次保存即冻结完整请求；失败重试不得随之后的浏览行为重写提交内容。
+  const saveRequestRef = useRef<SaveGuidedLearningRequest | null>(null);
+  const saveInFlightRef = useRef(false);
+  const saveTokenRef = useRef(0);
 
   // 退出（卸载）时使当前轮次失效，丢弃路上的迟到响应。
   // React StrictMode 开发模式下 effect 会 mount→cleanup→mount，
@@ -153,6 +168,8 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
       roundRef.current += 1;
       migrationRoundRef.current += 1;
       migrationInFlightRef.current = false;
+      saveTokenRef.current += 1;
+      saveInFlightRef.current = false;
     };
   }, []);
 
@@ -165,6 +182,11 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
     setMigrationPhase("idle");
     setMigrationResult(null);
     setMigrationError("");
+    setLatestValidEvidenceEventIndex(null);
+    saveTokenRef.current += 1;
+    saveInFlightRef.current = false;
+    saveRequestRef.current = null;
+    setSaveState({ status: "idle" });
   }
 
   function runRound() {
@@ -307,6 +329,56 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
     setMigrationSubmitted(true);
     // 同步在途标记拦截同一 tick 的连点；失败后重试也走同一入口。
     runMigration();
+  }
+
+  async function handleSave() {
+    if (saveInFlightRef.current || saveState.status === "success") return;
+    if (
+      migrationPhase !== "success" ||
+      migrationResult === null ||
+      prediction === null ||
+      latestValidEvidenceEventIndex === null ||
+      migrationAnswers.alert === null ||
+      migrationAnswers.arrival === null
+    ) {
+      return;
+    }
+
+    let request = saveRequestRef.current;
+    if (request === null) {
+      request = {
+        submissionId: globalThis.crypto.randomUUID(),
+        scenarioId: scenario.id,
+        scenarioVersion: scenario.version,
+        prediction,
+        evidenceEventIndex: latestValidEvidenceEventIndex,
+        migrationAnswers: {
+          alert: migrationAnswers.alert,
+          arrival: migrationAnswers.arrival
+        }
+      };
+      saveRequestRef.current = request;
+    }
+
+    const token = ++saveTokenRef.current;
+    saveInFlightRef.current = true;
+    setSaveState({ status: "saving" });
+    try {
+      const record = await saveGuidedLearning(request);
+      if (token !== saveTokenRef.current) return;
+      setSaveState({ status: "success", record });
+    } catch (error) {
+      if (token !== saveTokenRef.current) return;
+      setSaveState({
+        status: "error",
+        message: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      // 新一轮可能已开始自己的保存，旧 finally 不得释放它的闸门。
+      if (token === saveTokenRef.current) {
+        saveInFlightRef.current = false;
+      }
+    }
   }
 
   function nodeLabel(id: string): string {
@@ -454,6 +526,7 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
                       onClick={() => {
                         setSelectedEventIndex(index);
                         if (event.outcome === "data-arrived") {
+                          setLatestValidEvidenceEventIndex(event.eventIndex);
                           setMigrationUnlocked(true);
                         }
                       }}
@@ -708,6 +781,55 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
                       })}
                     </ul>
                   </section>
+                </div>
+              ) : null}
+
+              {migrationPhase === "success" && migrationResult ? (
+                <div className="guided-save" aria-label="保存学习记录">
+                  <button
+                    type="button"
+                    className="run-button guided-save-button"
+                    disabled={
+                      saveState.status === "saving" ||
+                      saveState.status === "success"
+                    }
+                    onClick={handleSave}
+                  >
+                    {saveState.status === "saving"
+                      ? "保存中…"
+                      : saveState.status === "success"
+                        ? "已保存"
+                        : saveState.status === "error"
+                          ? "重试保存"
+                          : "保存本次学习记录"}
+                  </button>
+                  {saveState.status === "saving" ? (
+                    <p
+                      className="notice guided-save-status"
+                      role="status"
+                      aria-label="保存状态"
+                    >
+                      正在保存本次实验快照…
+                    </p>
+                  ) : null}
+                  {saveState.status === "success" ? (
+                    <p
+                      className="notice guided-save-status"
+                      role="status"
+                      aria-label="保存状态"
+                    >
+                      保存成功，本次实验快照已持久化。
+                    </p>
+                  ) : null}
+                  {saveState.status === "error" ? (
+                    <div
+                      className="notice error guided-save-error"
+                      role="alert"
+                      aria-label="保存错误"
+                    >
+                      保存失败：{saveState.message || "未知错误"}，请重试。
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </section>

@@ -13,6 +13,7 @@ import App from "../src/App";
 vi.mock("../src/api", () => ({
   fetchScenario: vi.fn(),
   postEvaluation: vi.fn(),
+  saveGuidedLearning: vi.fn(),
   saveRun: vi.fn(),
   listRuns: vi.fn(),
   getRun: vi.fn(),
@@ -27,12 +28,14 @@ import {
   getLearningQuestions,
   getRunLearning,
   listRuns,
-  postEvaluation
+  postEvaluation,
+  saveGuidedLearning
 } from "../src/api";
 
 type MockFn = ReturnType<typeof vi.fn>;
 const fetchScenarioMock = fetchScenario as unknown as MockFn;
 const postEvaluationMock = postEvaluation as unknown as MockFn;
+const saveGuidedLearningMock = saveGuidedLearning as unknown as MockFn;
 const listRunsMock = listRuns as unknown as MockFn;
 const getLearningQuestionsMock = getLearningQuestions as unknown as MockFn;
 const getRunLearningMock = getRunLearning as unknown as MockFn;
@@ -408,6 +411,20 @@ async function unlockMigration() {
   await reachEvidence();
   fireEvent.click(screen.getByRole("button", { name: /#2 · 路径 A · A3/ }));
   await screen.findByRole("region", { name: "迁移题" });
+}
+
+async function reachMigrationFeedback(
+  alert: "会" | "不会" = "不会",
+  arrival: "会" | "不会" = "不会"
+) {
+  await unlockMigration();
+  answerMigration(alert, arrival);
+  fireEvent.click(
+    within(migrationRegion()).getByRole("button", {
+      name: "提交迁移判断"
+    })
+  );
+  await screen.findByLabelText("迁移反馈");
 }
 
 describe("引导实验 · 入口与预测", () => {
@@ -946,5 +963,147 @@ describe("引导实验 · 入口与预测", () => {
     expect(screen.getByRole("radio", { name: "会" })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: "不会" })).not.toBeChecked();
     expect(postEvaluationMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("迁移反馈后保存完整请求，最近有效证据不被后续浏览替换", async () => {
+    saveGuidedLearningMock.mockResolvedValue({
+      id: "saved-record-1",
+      savedAt: "2026-12-12T00:00:00.000Z"
+    });
+    await unlockMigration();
+    // A3 首次解锁，B5 成为最近有效证据；再浏览告警事件不得替换 B5。
+    fireEvent.click(screen.getByRole("button", { name: /#7 · 路径 B · B5/ }));
+    fireEvent.click(screen.getByRole("button", { name: /#1 · 路径 A · A2/ }));
+    expect(
+      screen.queryByRole("button", { name: "保存本次学习记录" })
+    ).not.toBeInTheDocument();
+
+    answerMigration("不会", "不会");
+    fireEvent.click(
+      within(migrationRegion()).getByRole("button", {
+        name: "提交迁移判断"
+      })
+    );
+    await screen.findByLabelText("迁移反馈");
+    fireEvent.click(
+      screen.getByRole("button", { name: "保存本次学习记录" })
+    );
+
+    await screen.findByText("保存成功，本次实验快照已持久化。");
+    expect(saveGuidedLearningMock).toHaveBeenCalledTimes(1);
+    const request = saveGuidedLearningMock.mock.calls[0][0];
+    expect(request).toEqual({
+      submissionId: expect.any(String),
+      scenarioId: "campus-registration",
+      scenarioVersion: 1,
+      prediction: "yes",
+      evidenceEventIndex: 7,
+      migrationAnswers: { alert: "no", arrival: "no" }
+    });
+    expect(postEvaluationMock).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("button", { name: "已保存" })).toBeDisabled();
+    expect(screen.getByLabelText("迁移反馈")).toBeInTheDocument();
+  });
+
+  it("保存连点只发送一次，成功后不能重复提交", async () => {
+    const pendingSave = deferred<unknown>();
+    saveGuidedLearningMock.mockReturnValue(pendingSave.promise);
+    await reachMigrationFeedback();
+    const saveButton = screen.getByRole("button", {
+      name: "保存本次学习记录"
+    });
+    fireEvent.click(saveButton);
+    fireEvent.click(saveButton);
+    expect(saveGuidedLearningMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("正在保存本次实验快照…")).toBeInTheDocument();
+
+    await act(async () => {
+      pendingSave.resolve({ id: "saved-once" });
+    });
+    await screen.findByText("保存成功，本次实验快照已持久化。");
+    fireEvent.click(screen.getByRole("button", { name: "已保存" }));
+    expect(saveGuidedLearningMock).toHaveBeenCalledTimes(1);
+    expect(postEvaluationMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("保存失败后保留实验内容，重试复用首次冻结的同一份请求", async () => {
+    saveGuidedLearningMock
+      .mockRejectedValueOnce(new Error("响应丢失"))
+      .mockResolvedValueOnce({ id: "saved-after-retry" });
+    await reachMigrationFeedback();
+    fireEvent.click(
+      screen.getByRole("button", { name: "保存本次学习记录" })
+    );
+    await screen.findByLabelText("保存错误");
+    expect(screen.getByText(/保存失败：响应丢失/)).toBeInTheDocument();
+    expect(screen.getByLabelText("迁移反馈")).toBeInTheDocument();
+    expect(screen.getByText(SUMMARY_TEXT)).toBeInTheDocument();
+    const firstRequest = saveGuidedLearningMock.mock.calls[0][0];
+    expect(firstRequest.evidenceEventIndex).toBe(2);
+
+    // 即使失败后另选有效证据，重试也必须使用首次冻结的请求。
+    fireEvent.click(screen.getByRole("button", { name: /#7 · 路径 B · B5/ }));
+    fireEvent.click(screen.getByRole("button", { name: /#1 · 路径 A · A2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "重试保存" }));
+    await screen.findByText("保存成功，本次实验快照已持久化。");
+
+    expect(saveGuidedLearningMock).toHaveBeenCalledTimes(2);
+    const retryRequest = saveGuidedLearningMock.mock.calls[1][0];
+    expect(retryRequest).toBe(firstRequest);
+    expect(retryRequest).toEqual(firstRequest);
+    expect(retryRequest.evidenceEventIndex).toBe(2);
+    expect(postEvaluationMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("旧保存响应不得写入退出后重新进入的新一轮", async () => {
+    const oldSave = deferred<unknown>();
+    const newSave = deferred<unknown>();
+    saveGuidedLearningMock
+      .mockImplementationOnce(() => oldSave.promise)
+      .mockImplementationOnce(() => newSave.promise);
+    await reachMigrationFeedback();
+    fireEvent.click(
+      screen.getByRole("button", { name: "保存本次学习记录" })
+    );
+    await screen.findByText("正在保存本次实验快照…");
+
+    fireEvent.click(screen.getByRole("button", { name: "返回首页" }));
+    await screen.findByText("进入沙盘工作台");
+    fireEvent.click(
+      screen.getByRole("button", { name: "开始三分钟引导实验" })
+    );
+    await screen.findByRole("heading", { name: "三分钟引导实验" });
+    selectAndSubmit();
+    await screen.findByText(SUMMARY_TEXT);
+    fireEvent.click(screen.getByRole("button", { name: /#2 · 路径 A · A3/ }));
+    await screen.findByRole("region", { name: "迁移题" });
+    answerMigration("不会", "不会");
+    fireEvent.click(
+      within(migrationRegion()).getByRole("button", {
+        name: "提交迁移判断"
+      })
+    );
+    await screen.findByLabelText("迁移反馈");
+    fireEvent.click(
+      screen.getByRole("button", { name: "保存本次学习记录" })
+    );
+    expect(saveGuidedLearningMock).toHaveBeenCalledTimes(2);
+    const oldRequest = saveGuidedLearningMock.mock.calls[0][0];
+    const newRequest = saveGuidedLearningMock.mock.calls[1][0];
+    expect(newRequest.submissionId).not.toBe(oldRequest.submissionId);
+
+    await act(async () => {
+      oldSave.resolve({ id: "old-record" });
+    });
+    expect(screen.getByText("正在保存本次实验快照…")).toBeInTheDocument();
+    expect(
+      screen.queryByText("保存成功，本次实验快照已持久化。")
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      newSave.resolve({ id: "new-record" });
+    });
+    await screen.findByText("保存成功，本次实验快照已持久化。");
+    expect(saveGuidedLearningMock).toHaveBeenCalledTimes(2);
   });
 });

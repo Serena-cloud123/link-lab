@@ -1,4 +1,5 @@
 import type {
+  GuidedLearningRecord,
   LearningQuestion,
   LearningRecord,
   ListLearningQuestionsResponse,
@@ -6,6 +7,7 @@ import type {
   RunRecord,
   RunResult,
   RunSummary,
+  SaveGuidedLearningRequest,
   SaveLearningRequest,
   Scenario,
   VerifyRunResponse
@@ -51,6 +53,25 @@ export async function postEvaluation(input: RunInput): Promise<RunResult> {
   }
   if (!response.ok) await throwHttpError(response);
   return (await response.json()) as RunResult;
+}
+
+export async function saveGuidedLearning(
+  request: SaveGuidedLearningRequest
+): Promise<GuidedLearningRecord> {
+  let response: Response;
+  try {
+    response = await fetch("/api/guided-learning", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request)
+    });
+  } catch (error) {
+    throw new Error(
+      `无法连接后端：${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  if (!response.ok) await throwHttpError(response);
+  return (await response.json()) as GuidedLearningRecord;
 }
 
 export async function saveRun(input: RunInput): Promise<RunRecord> {
