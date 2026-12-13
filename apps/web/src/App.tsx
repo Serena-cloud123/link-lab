@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   DefenseId,
+  GuidedLearningRecord,
+  GuidedLearningSummary,
   LearningFeedback,
   LearningQuestion,
   LearningQuestionId,
@@ -19,9 +21,11 @@ import type {
 } from "@link-lab/contracts";
 import {
   fetchScenario,
+  getGuidedLearning,
   getLearningQuestions,
   getRun,
   getRunLearning,
+  listGuidedLearning,
   listRuns,
   postEvaluation,
   saveLearning,
@@ -37,6 +41,7 @@ import {
   type BaselineSnapshot
 } from "./components/BaselineComparisonPanel";
 import { GuidedExperiment } from "./components/GuidedExperiment";
+import { GuidedLearningReview } from "./components/GuidedLearningReview";
 import { derivePlaybackView } from "./playback";
 import { oValueText, tValueText } from "./labels";
 
@@ -77,6 +82,18 @@ type RecordsListState =
   | { status: "loading" }
   | { status: "error"; message: string }
   | { status: "done"; summaries: RunSummary[] };
+
+type GuidedListState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "done"; records: GuidedLearningSummary[] };
+
+type SelectedGuidedState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "done"; record: GuidedLearningRecord };
 
 type QuestionsState =
   | { status: "idle" }
@@ -189,6 +206,14 @@ export default function App() {
   const [selectedRunEpoch, setSelectedRunEpoch] = useState(0);
   /** 每次切换记录递增，让在途 GET 详情响应被丢弃。 */
   const selectedFetchTokenRef = useRef(0);
+
+  /* ---------- 引导实验记录（只读列表与回看） ---------- */
+  const [guidedList, setGuidedList] = useState<GuidedListState>({
+    status: "idle"
+  });
+  const [selectedGuided, setSelectedGuided] =
+    useState<SelectedGuidedState>({ status: "idle" });
+  const [selectedGuidedId, setSelectedGuidedId] = useState<string | null>(null);
 
   /* ---------- 三题与学习记录状态 ---------- */
   const [questionsState, setQuestionsState] = useState<QuestionsState>({
@@ -541,10 +566,53 @@ export default function App() {
     }
   }
 
+  /** 加载引导实验记录列表。只读，不触发任何推演。 */
+  async function fetchGuidedRecordsList() {
+    setGuidedList({ status: "loading" });
+    try {
+      const records = await listGuidedLearning();
+      if (!mountedRef.current) return;
+      setGuidedList({ status: "done", records });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setGuidedList({ status: "error", message: errorMessage(error) });
+    }
+  }
+
+  /** 点击引导实验列表项 → 拉持久化快照回看，不推演不写库。 */
+  async function handleSelectGuidedRecord(id: string) {
+    // 与工作台记录共用同一令牌：切换时在途详情响应（含旧工作台/旧引导）一律丢弃。
+    const token = ++selectedFetchTokenRef.current;
+    setSelectedGuidedId(id);
+    setSelectedGuided({ status: "loading" });
+    // 切到引导记录时清空工作台选中及其回放/学习/核对上下文
+    setSelectedRecord(null);
+    setSelectedEventIndex(0);
+    setSelectedPlaying(false);
+    setSelectedRunEpoch((e) => e + 1);
+    setSelectedLearning({ status: "idle" });
+    verifyInFlightRef.current = false;
+    setVerifyState({ status: "idle" });
+
+    try {
+      const record = await getGuidedLearning(id);
+      if (token !== selectedFetchTokenRef.current) return;
+      if (!mountedRef.current) return;
+      setSelectedGuided({ status: "done", record });
+    } catch (error) {
+      if (token !== selectedFetchTokenRef.current) return;
+      if (!mountedRef.current) return;
+      setSelectedGuided({ status: "error", message: errorMessage(error) });
+    }
+  }
+
   /** 点击历史列表中的一条 → 拉详情，独立于工作台。 */
   async function handleSelectRecord(id: string) {
     // 取消上一条在途详情请求与学习记录请求
     const token = ++selectedFetchTokenRef.current;
+    // 切回工作台记录时清空引导实验回看
+    setSelectedGuided({ status: "idle" });
+    setSelectedGuidedId(null);
     setSelectedRecord(null);
     setSelectedEventIndex(0);
     setSelectedPlaying(false);
@@ -711,12 +779,15 @@ export default function App() {
     if (page === "records") {
       setPlaying(false); // 暂停工作台播放
       void fetchRecordsList();
+      void fetchGuidedRecordsList();
     } else {
       // 离开 records 页：清理独立回放上下文，不污染工作台状态
       setSelectedRecord(null);
       setSelectedPlaying(false);
       setSelectedRunEpoch((e) => e + 1);
       setSelectedLearning({ status: "idle" });
+      setSelectedGuided({ status: "idle" });
+      setSelectedGuidedId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
@@ -998,6 +1069,11 @@ export default function App() {
     const currentScenario = scenarioState.status === "ready" ? scenarioState.scenario : null;
     const summaries = recordsList.status === "done" ? recordsList.summaries : [];
     const hasRecords = summaries.length > 0;
+    const guidedSummaries =
+      guidedList.status === "done" ? guidedList.records : [];
+    const hasGuidedRecords = guidedSummaries.length > 0;
+    const guidedSelected = selectedGuided.status === "done";
+    const guidedRecord = guidedSelected ? selectedGuided.record : null;
 
     // 版本匹配判定
     const versionMatches =
@@ -1060,6 +1136,61 @@ export default function App() {
               })}
             </ul>
           )}
+
+          <div className="guided-list-section">
+            <h3>引导实验记录</h3>
+            {guidedList.status === "loading" ? (
+              <p className="notice">正在加载引导实验记录…</p>
+            ) : guidedList.status === "error" ? (
+              <div className="notice error" role="alert">
+                <p>加载失败：{guidedList.message}</p>
+                <button
+                  type="button"
+                  onClick={() => void fetchGuidedRecordsList()}
+                >
+                  重试
+                </button>
+              </div>
+            ) : !hasGuidedRecords ? (
+              <div className="records-empty">
+                <p>暂无引导实验记录。</p>
+                <p className="hint">
+                  完成首页的「三分钟引导实验」并提交后，这里会列出可回看的记录。
+                </p>
+              </div>
+            ) : (
+              <ul
+                className="records-list"
+                role="listbox"
+                aria-label="引导实验记录列表"
+              >
+                {guidedSummaries.map((sum) => {
+                  const isSelected = selectedGuidedId === sum.id;
+                  return (
+                    <li key={sum.id}>
+                      <button
+                        type="button"
+                        className={`record-item ${isSelected ? "selected" : ""}`}
+                        onClick={() => void handleSelectGuidedRecord(sum.id)}
+                        aria-current={isSelected ? "true" : undefined}
+                      >
+                        <span className="record-time">{sum.savedAt}</span>
+                        <span className="record-config">
+                          预测：{sum.prediction === "yes" ? "会" : "不会"} · 证据 #
+                          {sum.evidence.eventIndex}（{sum.evidence.stepId}）
+                        </span>
+                        <span className="record-result">
+                          告警 {sum.baselineAlertCount}→{sum.alertAlertCount} ·
+                          迁移 {sum.migrationCorrectCount}/
+                          {sum.migrationFeedbackCount} 正确
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </aside>
 
         <section className="panel records-playback-panel" aria-label="历史回放">
@@ -1116,8 +1247,33 @@ export default function App() {
               ) : null}
             </div>
           ) : null}
-          {selectedRecord === null ? (
-            <p className="notice">点击左侧一条历史运行以回放其事件。</p>
+          {guidedSelected ? (
+            !currentScenario ? (
+              <p className="notice">场景尚未加载完成，无法回看。</p>
+            ) : (
+              <GuidedLearningReview
+                record={guidedRecord!}
+                scenario={currentScenario}
+              />
+            )
+          ) : selectedGuided.status === "loading" ? (
+            <p className="notice">正在读取引导实验记录…</p>
+          ) : selectedGuided.status === "error" ? (
+            <div className="notice error" role="alert">
+              <p>加载失败：{selectedGuided.message}</p>
+              {selectedGuidedId ? (
+                <button
+                  type="button"
+                  onClick={() => void handleSelectGuidedRecord(selectedGuidedId)}
+                >
+                  重试
+                </button>
+              ) : null}
+            </div>
+          ) : selectedRecord === null ? (
+            <p className="notice">
+              点击左侧一条历史运行或引导实验记录以回看。
+            </p>
           ) : !scenarioReady ? (
             <p className="notice">场景尚未加载完成，无法回放。</p>
           ) : !versionMatches ? (

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   GuidedLearningRecord,
   GuidedLearningSnapshot,
+  GuidedLearningSummary,
   LearningFeedback,
   LearningQuestion,
   LearningQuestionId,
@@ -154,6 +155,33 @@ const SELECT_GUIDED_LEARNING_BY_SUBMISSION_SQL = `
     snapshot_json
   FROM guided_learning_records
   WHERE submission_id = ?
+`;
+
+/** 列表与详情只读：按保存时间倒序，rowid 兜底保证同毫秒稳定顺序。 */
+const LIST_GUIDED_LEARNING_SQL = `
+  SELECT
+    id,
+    submission_id,
+    request_hash,
+    saved_at,
+    scenario_id,
+    scenario_version,
+    snapshot_json
+  FROM guided_learning_records
+  ORDER BY saved_at DESC, rowid DESC
+`;
+
+const SELECT_GUIDED_LEARNING_BY_ID_SQL = `
+  SELECT
+    id,
+    submission_id,
+    request_hash,
+    saved_at,
+    scenario_id,
+    scenario_version,
+    snapshot_json
+  FROM guided_learning_records
+  WHERE id = ?
 `;
 
 /**
@@ -348,10 +376,38 @@ export interface GuidedLearningStore {
   findBySubmissionId(
     submissionId: string
   ): StoredGuidedLearningRecord | undefined;
+  findById(id: string): StoredGuidedLearningRecord | undefined;
+  listSummaries(): GuidedLearningSummary[];
   insert(
     record: GuidedLearningRecord,
     requestHash: string
   ): StoredGuidedLearningRecord & { created: boolean };
+}
+
+/** 从已解析的完整快照投影出列表摘要；不重新推演、不写库。 */
+function summarizeGuidedLearning(
+  record: GuidedLearningRecord
+): GuidedLearningSummary {
+  return {
+    id: record.id,
+    submissionId: record.submissionId,
+    savedAt: record.savedAt,
+    scenarioId: record.scenarioId,
+    scenarioVersion: record.scenarioVersion,
+    prediction: record.prediction,
+    evidence: {
+      eventIndex: record.evidence.eventIndex,
+      pathId: record.evidence.pathId,
+      stepId: record.evidence.stepId,
+      outcome: record.evidence.outcome
+    },
+    baselineAlertCount: record.baseline.result.alertCount,
+    alertAlertCount: record.alert.result.alertCount,
+    migrationCorrectCount: record.migration.feedbacks.filter(
+      (feedback) => feedback.isCorrect
+    ).length,
+    migrationFeedbackCount: record.migration.feedbacks.length
+  };
 }
 
 interface GuidedLearningRow {
@@ -388,6 +444,8 @@ export function createGuidedLearningStore(
   const selectStatement = db.prepare(
     SELECT_GUIDED_LEARNING_BY_SUBMISSION_SQL
   );
+  const selectByIdStatement = db.prepare(SELECT_GUIDED_LEARNING_BY_ID_SQL);
+  const listStatement = db.prepare(LIST_GUIDED_LEARNING_SQL);
 
   function findBySubmissionId(
     submissionId: string
@@ -398,8 +456,22 @@ export function createGuidedLearningStore(
     return row ? parseGuidedLearningRow(row) : undefined;
   }
 
+  function findById(id: string): StoredGuidedLearningRecord | undefined {
+    const row = selectByIdStatement.get(id) as
+      | GuidedLearningRow
+      | undefined;
+    return row ? parseGuidedLearningRow(row) : undefined;
+  }
+
+  function listSummaries(): GuidedLearningSummary[] {
+    const rows = listStatement.all() as unknown as GuidedLearningRow[];
+    return rows.map((row) => summarizeGuidedLearning(parseGuidedLearningRow(row).record));
+  }
+
   return {
     findBySubmissionId,
+    findById,
+    listSummaries,
     insert(record, requestHash) {
       const snapshot: GuidedLearningSnapshot = {
         prediction: record.prediction,

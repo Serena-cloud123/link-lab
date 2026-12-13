@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ConditionCheck,
   DefenseId,
+  GuidedLearningRecord,
   OValue,
   PathEvent,
   PathResult,
@@ -26,14 +27,18 @@ vi.mock("../src/api", () => ({
   getLearningQuestions: vi.fn(),
   saveLearning: vi.fn(),
   getRunLearning: vi.fn(),
-  verifyRun: vi.fn()
+  verifyRun: vi.fn(),
+  listGuidedLearning: vi.fn(),
+  getGuidedLearning: vi.fn()
 }));
 
 import {
   fetchScenario,
+  getGuidedLearning,
   getLearningQuestions,
   getRun,
   getRunLearning,
+  listGuidedLearning,
   listRuns,
   postEvaluation,
   saveLearning,
@@ -51,6 +56,8 @@ const getLearningQuestionsMock = getLearningQuestions as unknown as MockFn;
 const saveLearningMock = saveLearning as unknown as MockFn;
 const getRunLearningMock = getRunLearning as unknown as MockFn;
 const verifyRunMock = verifyRun as unknown as MockFn;
+const listGuidedLearningMock = listGuidedLearning as unknown as MockFn;
+const getGuidedLearningMock = getGuidedLearning as unknown as MockFn;
 
 /* ---------- Fixtures ---------- */
 
@@ -189,6 +196,138 @@ function makeRecord(id: string, scenarioVersion: number = 1): RunRecord {
   };
 }
 
+function makeGuidedRecord(
+  id: string,
+  savedAt = "2026-11-05T09:00:00.000Z"
+): GuidedLearningRecord {
+  const baselineInput: RunInput = {
+    scenarioId: "campus-registration",
+    presetId: "A",
+    conditions: { O: "open", T: "granted" },
+    defenses: []
+  };
+  const alertInput: RunInput = { ...baselineInput, defenses: ["D3"] };
+  const migrationInput: RunInput = {
+    scenarioId: "campus-registration",
+    presetId: "B",
+    conditions: { O: "closed", T: "granted" },
+    defenses: ["D1", "D3"]
+  };
+  const alertEvents: PathEvent[] = [
+    {
+      eventIndex: 0, pathId: "A", stepId: "A1", fromNodeId: "N1", toNodeId: "N2",
+      outcome: "passed", conditionChecks: []
+    },
+    {
+      eventIndex: 1, pathId: "A", stepId: "A3", fromNodeId: "N3", toNodeId: "N7",
+      outcome: "data-arrived", conditionChecks: [],
+      alert: { defenseId: "D3", interfaceNodeId: "N3", reason: "检测到敏感导出请求" }
+    },
+    {
+      eventIndex: 7, pathId: "B", stepId: "B5", fromNodeId: "N6", toNodeId: "N7",
+      outcome: "data-arrived", conditionChecks: []
+    }
+  ];
+  const migrationEvents: PathEvent[] = [
+    {
+      eventIndex: 1, pathId: "A", stepId: "A3", fromNodeId: "N3", toNodeId: "N7",
+      outcome: "rejected", conditionChecks: [],
+      alert: { defenseId: "D3", interfaceNodeId: "N3", reason: "检测到敏感导出请求" }
+    },
+    {
+      eventIndex: 2, pathId: "B", stepId: "B2", fromNodeId: "N2", toNodeId: "N4",
+      outcome: "rejected", conditionChecks: []
+    },
+    {
+      eventIndex: 4, pathId: "B", stepId: "B5", fromNodeId: "N6", toNodeId: "N7",
+      outcome: "data-arrived", conditionChecks: []
+    }
+  ];
+  return {
+    id,
+    submissionId: "00000000-0000-0000-0000-000000000000",
+    savedAt,
+    scenarioId: "campus-registration",
+    scenarioVersion: 1,
+    prediction: "yes",
+    baseline: {
+      input: baselineInput,
+      result: {
+        events: alertEvents,
+        pathResults: [
+          { pathId: "A", outcome: "reached" },
+          { pathId: "B", outcome: "reached" }
+        ],
+        alertCount: 0
+      }
+    },
+    alert: {
+      input: alertInput,
+      result: {
+        events: alertEvents,
+        pathResults: [
+          { pathId: "A", outcome: "reached" },
+          { pathId: "B", outcome: "reached" }
+        ],
+        alertCount: 2
+      }
+    },
+    evidence: alertEvents[2],
+    migration: {
+      input: migrationInput,
+      result: {
+        events: migrationEvents,
+        pathResults: [
+          { pathId: "A", outcome: "blocked", firstBlockedStepId: "A3" },
+          { pathId: "B", outcome: "reached" }
+        ],
+        alertCount: 1
+      },
+      answers: { alert: "yes", arrival: "no" },
+      feedbacks: [
+        {
+          questionId: "alert",
+          answer: "yes",
+          actual: "yes",
+          isCorrect: true,
+          evidenceEventIndexes: [1]
+        },
+        {
+          questionId: "arrival",
+          answer: "no",
+          actual: "no",
+          isCorrect: true,
+          evidenceEventIndexes: [2, 4]
+        }
+      ]
+    }
+  };
+}
+
+function makeGuidedSummary(
+  id: string,
+  savedAt = "2026-11-05T09:00:00.000Z"
+) {
+  return {
+    id,
+    submissionId: "00000000-0000-0000-0000-000000000000",
+    savedAt,
+    scenarioId: "campus-registration",
+    scenarioVersion: 1,
+    prediction: "yes" as const,
+    evidence: {
+      eventIndex: 7,
+      pathId: "B" as const,
+      stepId: "B5" as const,
+      outcome: "data-arrived" as const
+    },
+    baselineAlertCount: 0,
+    alertAlertCount: 2,
+    migrationCorrectCount: 2,
+    migrationFeedbackCount: 2
+  };
+}
+
 /* ---------- 测试 ---------- */
 
 const matchResponse: VerifyRunResponse = {
@@ -212,6 +351,8 @@ describe("Day 13 — 历史列表与回放", () => {
     vi.resetAllMocks();
     fetchScenarioMock.mockResolvedValue(scenarioFixture);
     listRunsMock.mockResolvedValue([]);
+    listGuidedLearningMock.mockResolvedValue([]);
+    getGuidedLearningMock.mockResolvedValue(makeGuidedRecord("guided-1"));
     getRunMock.mockResolvedValue(makeRecord("rec-1"));
     getLearningQuestionsMock.mockResolvedValue([]);
     getRunLearningMock.mockResolvedValue(null);
@@ -495,6 +636,8 @@ describe("Day 13 — 显式版本核对（前端）", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     fetchScenarioMock.mockResolvedValue(scenarioFixture);
+    listGuidedLearningMock.mockResolvedValue([]);
+    getGuidedLearningMock.mockResolvedValue(makeGuidedRecord("guided-1"));
     getRunMock.mockResolvedValue(makeRecord("rec-1"));
     getLearningQuestionsMock.mockResolvedValue([]);
     getRunLearningMock.mockResolvedValue(null);
@@ -664,5 +807,152 @@ describe("Day 13 — 显式版本核对（前端）", () => {
     fireEvent.click(verifyButton());
     await screen.findByText("此记录与当前同版本规则重算一致");
     expect(verifyRunMock).toHaveBeenLastCalledWith("rec-v2");
+  });
+});
+
+describe("Day 8 — 引导实验记录列表与回看（前端）", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    fetchScenarioMock.mockResolvedValue(scenarioFixture);
+    listRunsMock.mockResolvedValue([]);
+    listGuidedLearningMock.mockResolvedValue([]);
+    getGuidedLearningMock.mockResolvedValue(makeGuidedRecord("guided-1"));
+    getRunMock.mockResolvedValue(makeRecord("rec-1"));
+    getLearningQuestionsMock.mockResolvedValue([]);
+    getRunLearningMock.mockResolvedValue(null);
+    verifyRunMock.mockResolvedValue(matchResponse);
+  });
+
+  function clickGuidedByText(text: string | RegExp) {
+    const el = screen.getByText(text).closest("button");
+    if (!el) throw new Error(`未找到引导记录按钮：${String(text)}`);
+    fireEvent.click(el);
+  }
+
+  /* a. 空状态 */
+  it("引导列表为空时显示空状态，不渲染引导记录项", async () => {
+    listGuidedLearningMock.mockResolvedValue([]);
+    await renderApp();
+
+    await screen.findByText(/暂无引导实验记录/);
+    expect(screen.queryAllByRole("listbox")).toHaveLength(0);
+  });
+
+  /* b. 加载中 */
+  it("引导列表加载中显示加载文案", async () => {
+    let resolveList: (value: unknown[]) => void = () => {};
+    listGuidedLearningMock.mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve as (value: unknown[]) => void;
+      })
+    );
+    await renderApp();
+
+    await screen.findByText("正在加载引导实验记录…");
+    resolveList([]);
+    await screen.findByText(/暂无引导实验记录/);
+  });
+
+  /* c. 失败后可重试 */
+  it("引导列表请求失败时显示错误并可重试", async () => {
+    listGuidedLearningMock.mockRejectedValueOnce(new Error("网络挂了"));
+    await renderApp();
+
+    await screen.findByText(/加载失败：网络挂了/);
+    const retry = screen.getByRole("button", { name: "重试" });
+    listGuidedLearningMock.mockResolvedValueOnce([makeGuidedSummary("g-1")]);
+    fireEvent.click(retry);
+    await screen.findByText("预测：会 · 证据 #7（B5）");
+  });
+
+  /* d. 点击引导记录回看：调详情接口，不调推演/保存/工作台详情 */
+  it("点击引导记录回看快照，展示保存时间/预测/对照/证据/迁移反馈，且零推演", async () => {
+    listGuidedLearningMock.mockResolvedValue([makeGuidedSummary("g-1")]);
+    await renderApp();
+
+    await screen.findByText("预测：会 · 证据 #7（B5）");
+    clickGuidedByText("预测：会 · 证据 #7（B5）");
+
+    await waitFor(() =>
+      expect(getGuidedLearningMock).toHaveBeenCalledWith("g-1")
+    );
+    // 回看全程不触发推演、保存、或工作台详情
+    expect(postEvaluationMock).not.toHaveBeenCalled();
+    expect(saveRunMock).not.toHaveBeenCalled();
+    expect(getRunMock).not.toHaveBeenCalled();
+
+    const review = screen.getByLabelText("引导实验回看");
+    // 保存时间（列表与回看都显示，故限定在回看区域内断言）
+    within(review).getByText("2026-11-05T09:00:00.000Z");
+    // 首次预测
+    expect(within(review).getByText(/你的预测：/)).toHaveTextContent("会");
+    // 两组对照
+    within(review).getByRole("heading", { name: "两组对照" });
+    within(review).getByRole("heading", { name: "基线（关闭告警）" });
+    within(review).getByRole("heading", { name: "告警组（开启告警）" });
+    // 有效证据
+    within(review).getByRole("heading", { name: "有效证据" });
+    within(review).getByText(/所选事件 #7/);
+    // 迁移答案与反馈
+    expect(
+      screen.getByRole("heading", { name: "迁移题答案与反馈" })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("告警判定")).toBeInTheDocument();
+    expect(screen.getByLabelText("到达判定")).toBeInTheDocument();
+    expect(within(review).getAllByText("判定：回答正确")).toHaveLength(2);
+  });
+
+  /* e. 详情加载失败可重试 */
+  it("引导详情请求失败时显示错误并可重试", async () => {
+    listGuidedLearningMock.mockResolvedValue([makeGuidedSummary("g-1")]);
+    getGuidedLearningMock.mockRejectedValueOnce(new Error("详情拉取失败"));
+    await renderApp();
+
+    await screen.findByText("预测：会 · 证据 #7（B5）");
+    clickGuidedByText("预测：会 · 证据 #7（B5）");
+    await screen.findByText(/加载失败：详情拉取失败/);
+
+    getGuidedLearningMock.mockResolvedValueOnce(makeGuidedRecord("g-1"));
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    const review = await screen.findByLabelText("引导实验回看");
+    within(review).getByText("2026-11-05T09:00:00.000Z");
+  });
+
+  /* f. 迟到响应被丢弃 */
+  it("快速切换引导记录时，迟到的旧响应不覆盖当前选中", async () => {
+    listGuidedLearningMock.mockResolvedValue([
+      makeGuidedSummary("g-1", "2026-11-05T09:00:00.000Z"),
+      makeGuidedSummary("g-2", "2026-11-06T10:00:00.000Z")
+    ]);
+    let resolveG1: (record: GuidedLearningRecord) => void = () => {};
+    getGuidedLearningMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveG1 = resolve;
+        })
+    );
+    getGuidedLearningMock.mockResolvedValueOnce(
+      makeGuidedRecord("g-2", "2026-11-06T10:00:00.000Z")
+    );
+    await renderApp();
+
+    // 等列表渲染后再点击（两条预测文案相同，用保存时间区分）
+    await screen.findByText("2026-11-05T09:00:00.000Z");
+    // 先点第一条（在途），立刻点第二条
+    clickGuidedByText("2026-11-05T09:00:00.000Z");
+    clickGuidedByText("2026-11-06T10:00:00.000Z");
+
+    let review = await screen.findByLabelText("引导实验回看");
+    within(review).getByText("2026-11-06T10:00:00.000Z");
+
+    // 第一条迟到响应到达，应被丢弃（限定在回看区域内断言，避免与列表项混淆）
+    resolveG1(makeGuidedRecord("g-1", "2026-11-05T09:00:00.000Z"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    review = screen.getByLabelText("引导实验回看");
+    expect(
+      within(review).queryByText("2026-11-05T09:00:00.000Z")
+    ).not.toBeInTheDocument();
+    within(review).getByText("2026-11-06T10:00:00.000Z");
   });
 });

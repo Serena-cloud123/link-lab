@@ -1191,6 +1191,66 @@ h3 {
   color: #8fa3b7;
 }
 
+/* ---------- 引导实验记录列表与回看（Day 8，只读） ---------- */
+
+.guided-list-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #243340;
+}
+
+.guided-list-section h3 {
+  margin: 0 0 10px;
+  font-size: 0.95rem;
+  color: #9fb3c6;
+}
+
+.guided-review {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.guided-review-meta p {
+  margin: 0 0 4px;
+  color: #b6c3cf;
+}
+
+.guided-review-section {
+  padding: 12px 14px;
+  border: 1px solid #2c3b49;
+  border-radius: 10px;
+  background: #111b24;
+}
+
+.guided-review-section h3 {
+  margin: 0 0 8px;
+}
+
+.guided-review-section h4 {
+  margin: 12px 0 6px;
+  color: #c7d2dc;
+}
+
+.guided-review-section h5 {
+  margin: 10px 0 4px;
+  color: #9fb3c6;
+}
+
+.guided-review-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.guided-review-panel {
+  min-width: 0;
+}
+
+.guided-review-panel .run-result {
+  background: #0d1620;
+}
+
 .records-playback-panel {
   display: flex;
   flex-direction: column;

@@ -20,13 +20,16 @@ vi.mock("../src/api", () => ({
   getLearningQuestions: vi.fn(),
   saveLearning: vi.fn(),
   getRunLearning: vi.fn(),
-  verifyRun: vi.fn()
+  verifyRun: vi.fn(),
+  listGuidedLearning: vi.fn(),
+  getGuidedLearning: vi.fn()
 }));
 
 import {
   fetchScenario,
   getLearningQuestions,
   getRunLearning,
+  listGuidedLearning,
   listRuns,
   postEvaluation,
   saveGuidedLearning
@@ -39,6 +42,7 @@ const saveGuidedLearningMock = saveGuidedLearning as unknown as MockFn;
 const listRunsMock = listRuns as unknown as MockFn;
 const getLearningQuestionsMock = getLearningQuestions as unknown as MockFn;
 const getRunLearningMock = getRunLearning as unknown as MockFn;
+const listGuidedLearningMock = listGuidedLearning as unknown as MockFn;
 
 /** 受控的 pending Promise，用于模拟迟到响应。 */
 function deferred<T>() {
@@ -435,6 +439,7 @@ describe("引导实验 · 入口与预测", () => {
       Promise.resolve(fixtureResult(input))
     );
     listRunsMock.mockResolvedValue([]);
+    listGuidedLearningMock.mockResolvedValue([]);
     getLearningQuestionsMock.mockResolvedValue([]);
     getRunLearningMock.mockResolvedValue(null);
   });

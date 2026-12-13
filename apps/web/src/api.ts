@@ -1,7 +1,9 @@
 import type {
   GuidedLearningRecord,
+  GuidedLearningSummary,
   LearningQuestion,
   LearningRecord,
+  ListGuidedLearningResponse,
   ListLearningQuestionsResponse,
   RunInput,
   RunRecord,
@@ -116,6 +118,37 @@ export async function getRun(id: string): Promise<RunRecord> {
   }
   if (!response.ok) await throwHttpError(response);
   return (await response.json()) as RunRecord;
+}
+
+/* ---------- 引导实验记录（只读列表与详情） ---------- */
+
+export async function listGuidedLearning(): Promise<GuidedLearningSummary[]> {
+  let response: Response;
+  try {
+    response = await fetch("/api/guided-learning");
+  } catch (error) {
+    throw new Error(
+      `无法连接后端：${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  if (!response.ok) await throwHttpError(response);
+  const body = (await response.json()) as ListGuidedLearningResponse;
+  return body.records;
+}
+
+export async function getGuidedLearning(
+  id: string
+): Promise<GuidedLearningRecord> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/guided-learning/${id}`);
+  } catch (error) {
+    throw new Error(
+      `无法连接后端：${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  if (!response.ok) await throwHttpError(response);
+  return (await response.json()) as GuidedLearningRecord;
 }
 
 /* ---------- 三题与学习记录 ---------- */

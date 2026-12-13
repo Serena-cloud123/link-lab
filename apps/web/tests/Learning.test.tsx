@@ -25,7 +25,9 @@ vi.mock("../src/api", () => ({
   getLearningQuestions: vi.fn(),
   saveLearning: vi.fn(),
   getRunLearning: vi.fn(),
-  verifyRun: vi.fn()
+  verifyRun: vi.fn(),
+  listGuidedLearning: vi.fn(),
+  getGuidedLearning: vi.fn()
 }));
 
 import {
@@ -33,6 +35,7 @@ import {
   getLearningQuestions,
   getRun,
   getRunLearning,
+  listGuidedLearning,
   listRuns,
   postEvaluation,
   saveLearning,
@@ -48,6 +51,7 @@ const getRunMock = getRun as unknown as MockFn;
 const getLearningQuestionsMock = getLearningQuestions as unknown as MockFn;
 const saveLearningMock = saveLearning as unknown as MockFn;
 const getRunLearningMock = getRunLearning as unknown as MockFn;
+const listGuidedLearningMock = listGuidedLearning as unknown as MockFn;
 
 /* ---------- Fixtures ---------- */
 
@@ -305,6 +309,7 @@ describe("Day 13 — 三题与学习记录（前端）", () => {
     );
     getLearningQuestionsMock.mockResolvedValue(questionsFixture);
     listRunsMock.mockResolvedValue([]);
+    listGuidedLearningMock.mockResolvedValue([]);
     getRunLearningMock.mockResolvedValue(null);
     saveLearningMock.mockImplementation(
       (request: {

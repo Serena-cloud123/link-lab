@@ -40,6 +40,17 @@ function postGuided(app: FastifyInstance, payload: unknown) {
   });
 }
 
+function getGuidedList(app: FastifyInstance) {
+  return app.inject({ method: "GET", url: "/api/guided-learning" });
+}
+
+function getGuidedDetail(app: FastifyInstance, id: string) {
+  return app.inject({
+    method: "GET",
+    url: `/api/guided-learning/${id}`
+  });
+}
+
 function tableCount(dbPath: string, table: string): number {
   const db = new DatabaseSync(dbPath);
   try {
@@ -453,5 +464,114 @@ describe("POST /api/guided-learning", () => {
       url: `/api/runs/${legacy.run.id}`
     });
     expect(oldRunAfterSave.json()).toEqual(legacy.run);
+  });
+});
+
+describe("GET /api/guided-learning 列表与详情（只读、零推演、零写入）", () => {
+  let dir: string;
+  let dbPath: string;
+  let app: FastifyInstance | null;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "link-lab-guided-records-"));
+    dbPath = join(dir, "link-lab.db");
+    app = null;
+    evaluateRunMock.mockClear();
+  });
+
+  afterEach(async () => {
+    if (app) await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function startApp(): FastifyInstance {
+    app = buildServer({ logger: false }, { dbPath });
+    return app;
+  }
+
+  async function saveOne(submissionId: string): Promise<GuidedLearningRecord> {
+    const server = startApp();
+    const response = await postGuided(server, {
+      ...validRequest(),
+      submissionId
+    });
+    expect(response.statusCode).toBe(201);
+    return response.json() as GuidedLearningRecord;
+  }
+
+  it("空库时列表返回空数组，且不触发推演", async () => {
+    const server = startApp();
+    const list = await getGuidedList(server);
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toEqual({ records: [] });
+    expect(evaluateRunMock).not.toHaveBeenCalled();
+  });
+
+  it("保存一条后列表返回摘要，字段完整且读取不再次推演", async () => {
+    const saved = await saveOne("10000000-0000-4000-8000-000000000001");
+    // 保存阶段会推演；清空计数后验证只读接口不再推演
+    evaluateRunMock.mockClear();
+
+    const list = await getGuidedList(app!);
+    expect(list.statusCode).toBe(200);
+    const body = list.json() as { records: unknown[] };
+    expect(body.records).toHaveLength(1);
+    expect(body.records[0]).toMatchObject({
+      id: saved.id,
+      savedAt: saved.savedAt,
+      prediction: "yes",
+      evidence: { eventIndex: 7, outcome: "data-arrived" },
+      baselineAlertCount: 0,
+      alertAlertCount: 2,
+      migrationCorrectCount: 2,
+      migrationFeedbackCount: 2
+    });
+    expect(evaluateRunMock).not.toHaveBeenCalled();
+    expect(tableCount(dbPath, "guided_learning_records")).toBe(1);
+  });
+
+  it("按 id 取详情返回完整持久化快照，不推演、不写新行", async () => {
+    const saved = await saveOne("10000000-0000-4000-8000-000000000002");
+    const rowsBefore = tableCount(dbPath, "guided_learning_records");
+    evaluateRunMock.mockClear();
+
+    const detail = await getGuidedDetail(app!, saved.id);
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json()).toEqual(saved);
+    expect(evaluateRunMock).not.toHaveBeenCalled();
+    expect(tableCount(dbPath, "guided_learning_records")).toBe(rowsBefore);
+  });
+
+  it("不存在的 id 返回 404 与提示消息", async () => {
+    const server = startApp();
+    const detail = await getGuidedDetail(server, "missing-id");
+    expect(detail.statusCode).toBe(404);
+    expect((detail.json() as { message: string }).message).toBe(
+      "引导实验记录不存在"
+    );
+  });
+
+  it("反复读取列表与详情不新增记录行", async () => {
+    await saveOne("10000000-0000-4000-8000-000000000003");
+    const before = tableCount(dbPath, "guided_learning_records");
+    const server = app!;
+    await getGuidedList(server);
+    const again = await getGuidedList(server);
+    const id = (
+      again.json() as { records: Array<{ id: string }> }
+    ).records[0].id;
+    await getGuidedDetail(server, id);
+    await getGuidedDetail(server, id);
+    expect(tableCount(dbPath, "guided_learning_records")).toBe(before);
+  });
+
+  it("旧库（打开前无引导表）列表为空、详情 404 且不报错", async () => {
+    seedLegacyDatabase(dbPath); // 仅建 runs / learning_records，无 guided 表
+    const server = startApp();
+    const list = await getGuidedList(server);
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toEqual({ records: [] });
+    const detail = await getGuidedDetail(server, "any");
+    expect(detail.statusCode).toBe(404);
   });
 });

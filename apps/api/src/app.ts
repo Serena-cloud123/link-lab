@@ -248,6 +248,46 @@ export function buildServer(
     }
   );
 
+  /**
+   * 引导实验记录列表：只读摘要，不推演、不写库。
+   * 完整快照由按 id 的详情接口返回。
+   */
+  app.get("/api/guided-learning", async (request, reply) => {
+    try {
+      return { records: guidedLearningStore.listSummaries() };
+    } catch (error) {
+      request.log.error(error);
+      return reply.code(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: "读取引导实验记录列表失败"
+      });
+    }
+  });
+
+  /** 引导实验记录详情：只读返回持久化快照，不推演、不写库；不存在返回 404。 */
+  app.get("/api/guided-learning/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    try {
+      const stored = guidedLearningStore.findById(id);
+      if (!stored) {
+        return reply.code(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: "引导实验记录不存在"
+        });
+      }
+      return stored.record;
+    } catch (error) {
+      request.log.error(error);
+      return reply.code(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: "读取引导实验记录失败"
+      });
+    }
+  });
+
   app.post(
     "/api/runs",
     { schema: { body: runInputSchema } },
