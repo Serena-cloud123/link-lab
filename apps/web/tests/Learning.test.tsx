@@ -343,6 +343,11 @@ describe("Day 13 — 三题与学习记录（前端）", () => {
     expect(
       screen.getByText(/与上方工作台当前配置无关/)
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "需要先保存本次推演，才能提交三题答案。保存会把三题预测与这次运行放在同一条学习记录中。"
+      )
+    ).toBeInTheDocument();
   });
 
   it("未保存运行前提交按钮禁用，并提示先保存", async () => {

@@ -476,6 +476,7 @@ describe("引导实验 · 入口与预测", () => {
     fireEvent.click(screen.getByRole("radio", { name: "会" }));
 
     expect(postEvaluationMock).not.toHaveBeenCalled();
+    expect(screen.queryByText(SUMMARY_TEXT)).not.toBeInTheDocument();
     expect(screen.queryByText(EVIDENCE_PROMPT)).not.toBeInTheDocument();
   });
 
@@ -523,7 +524,12 @@ describe("引导实验 · 入口与预测", () => {
     expect(
       screen.getByText(/基线告警 0 条 → 当前告警 2 条/)
     ).toBeInTheDocument();
-    expect(screen.getByText(SUMMARY_TEXT)).toBeInTheDocument();
+    const summary = screen.getByText(SUMMARY_TEXT);
+    const comparison = screen.getByLabelText("同条件对比");
+    expect(
+      summary.compareDocumentPosition(comparison) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it("快速连点只触发一轮", async () => {
@@ -714,10 +720,15 @@ describe("引导实验 · 入口与预测", () => {
       name: "提交迁移判断"
     });
     expect(submit).toBeDisabled();
-    expect(migrationRegion()).toHaveTextContent("预设 B：O 关 T 有");
-    expect(migrationRegion()).toHaveTextContent("O 关闭");
-    expect(migrationRegion()).toHaveTextContent("T 有权限");
-    expect(migrationRegion()).toHaveTextContent("防御 D1、D3");
+    expect(
+      migrationRegion().querySelector(".migration-config")
+    ).toHaveTextContent(
+      "本题配置：预设 B · O 关闭 · T 有权限 · 防御 D1、D3"
+    );
+    expect(migrationRegion()).not.toHaveTextContent("预设 B：O 关 T 有");
+    expect(migrationRegion().textContent?.match(/O 关闭/g)).toHaveLength(1);
+    expect(migrationRegion().textContent?.match(/T 有权限/g)).toHaveLength(1);
+    expect(migrationRegion().textContent?.match(/防御 D1、D3/g)).toHaveLength(1);
 
     fireEvent.click(migrationRadio("alert", "不会"));
     expect(submit).toBeDisabled();

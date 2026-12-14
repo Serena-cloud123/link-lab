@@ -313,6 +313,11 @@ describe("App 工作台交互", () => {
     fireEvent.click(getDefenseButton("D1"));
     await screen.findByText("路径结果");
     expect(postEvaluationMock).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getAllByText(
+        "切换预设会清空已开启的防御，需要点击「运行当前配置」重新运行。"
+      )
+    ).toHaveLength(1);
     fireEvent.click(screen.getByText("预设 B：O 关 T 有"));
     expect(postEvaluationMock).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/尚未运行/)).toBeInTheDocument();

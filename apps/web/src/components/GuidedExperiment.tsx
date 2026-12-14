@@ -49,6 +49,8 @@ const PREDICTION_OPTIONS: Array<{ id: Prediction; label: string }> = [
 const EXPECTED_BASELINE_ALERTS = 0;
 const EXPECTED_ALERT_DEFENSE_ALERTS = 2;
 const EXPECTED_REACHED_PATHS = ["A", "B"] as const;
+// 迁移题推演与配置说明共用同一份防御清单，避免显示与实际请求不一致。
+const MIGRATION_DEFENSES: RunInput["defenses"] = ["D1", "D3"];
 
 function pathsAllReached(result: RunResult): boolean {
   return EXPECTED_REACHED_PATHS.every(
@@ -289,7 +291,7 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
       scenarioId: scenario.id,
       presetId: "B",
       conditions: { O: presetB.conditions.O, T: presetB.conditions.T },
-      defenses: ["D1", "D3"]
+      defenses: [...MIGRATION_DEFENSES]
     };
     const round = (migrationRoundRef.current += 1);
     migrationInFlightRef.current = true;
@@ -487,17 +489,17 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
           <p className="guided-compare-map">
             基线：关闭告警 · 当前：开启告警
           </p>
+          {matchesExpected(baseline.result, currentResult) ? (
+            <p className="guided-summary">
+              告警从 0 条变为 2 条，A、B 都仍到达模拟数据。
+            </p>
+          ) : null}
           <BaselineComparisonPanel
             scenario={scenario}
             baseline={baseline}
             currentInput={currentInput}
             currentResult={currentResult}
           />
-          {matchesExpected(baseline.result, currentResult) ? (
-            <p className="guided-summary">
-              告警从 0 条变为 2 条，A、B 都仍到达模拟数据。
-            </p>
-          ) : null}
 
           {currentResult.events.length > 0 ? (
             <section
@@ -583,10 +585,10 @@ export function GuidedExperiment({ scenario, onExit }: GuidedExperimentProps) {
                 换一组配置，独立判断告警和数据到达结果。
               </p>
               <p className="migration-config">
-                本题配置：{presetB?.label ?? "预设 B"} · O{" "}
+                本题配置：预设 B · O{" "}
                 {presetB ? oValueText[presetB.conditions.O] : "未知"} · T{" "}
-                {presetB ? tValueText[presetB.conditions.T] : "未知"} · 防御
-                D1、D3
+                {presetB ? tValueText[presetB.conditions.T] : "未知"} · 防御{" "}
+                {MIGRATION_DEFENSES.join("、")}
               </p>
               {!presetB ? (
                 <p className="notice error" role="alert">

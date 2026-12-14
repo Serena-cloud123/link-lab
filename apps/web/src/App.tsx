@@ -1475,6 +1475,9 @@ export default function App() {
               </button>
             ))}
           </div>
+          <p className="hint preset-hint">
+            切换预设会清空已开启的防御，需要点击「运行当前配置」重新运行。
+          </p>
 
           {preset && adjusted ? (
             <p className="adjust-hint">
@@ -1599,7 +1602,7 @@ export default function App() {
             {running ? "正在运行…" : "运行当前配置"}
           </button>
           <p className="hint">
-            拖动 O/T 滑块或点击防御开关即自动提交；也可点击上方按钮重跑当前配置。
+            拖动 O/T 滑块或点击防御开关即自动提交。
           </p>
         </aside>
 
@@ -1662,7 +1665,7 @@ export default function App() {
                   每题都用它自己的固定配置独立推演，与上方工作台当前配置无关，也不评价眼前这次运行。
                 </p>
                 <p className="hint quiz-order">
-                  先保存本次推演，再提交答案。保存会把三题预测与这次运行放在同一条学习记录中。
+                  需要先保存本次推演，才能提交三题答案。保存会把三题预测与这次运行放在同一条学习记录中。
                 </p>
                 <div className="save-run">
                   {saveState.status === "saved" &&
