@@ -54,6 +54,17 @@ const pages: Array<{ id: PageId; label: string }> = [
   { id: "records", label: "学习记录" }
 ];
 
+function runSummaryText(result: RunResult): string {
+  const parts = result.pathResults.map(
+    (pathResult) =>
+      `路径 ${pathResult.pathId} ${
+        pathResult.outcome === "reached" ? "已到达" : "已阻断"
+      }`
+  );
+  parts.push(`告警 ${result.alertCount} 条`);
+  return `推演完成｜${parts.join(" · ")}`;
+}
+
 type ScenarioState =
   | { status: "loading" }
   | { status: "error"; message: string }
@@ -1608,6 +1619,11 @@ export default function App() {
 
         <section className="panel graph-panel" aria-label="节点关系图">
           <h2>{ready.title}</h2>
+          {runState.status === "done" ? (
+            <p className="run-summary" role="status">
+              {runSummaryText(runState.result)}
+            </p>
+          ) : null}
           <ScenarioGraph
             scenario={ready}
             view={playbackView}

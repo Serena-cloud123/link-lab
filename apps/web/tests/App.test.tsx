@@ -323,6 +323,36 @@ describe("App 工作台交互", () => {
     expect(screen.getByText(/尚未运行/)).toBeInTheDocument();
   });
 
+  it("画布上方显示整轮摘要，随实际响应变化且不依赖下一步，切预设后消失", async () => {
+    postEvaluationMock.mockImplementation((input: RunInput) =>
+      Promise.resolve(makeResult(input))
+    );
+    await renderWorkbench();
+    expect(screen.queryByText(/推演完成｜/)).not.toBeInTheDocument();
+
+    fireEvent.click(getDefenseButton("D3"));
+    await screen.findByText(
+      "推演完成｜路径 A 已到达 · 路径 B 已到达 · 告警 2 条"
+    );
+    expect(screen.getByText(/当前事件：路径 A · A1/)).toBeInTheDocument();
+
+    fireEvent.click(getDefenseButton("D1"));
+    await screen.findByText(
+      "推演完成｜路径 A 已阻断 · 路径 B 已到达 · 告警 2 条"
+    );
+
+    fireEvent.click(getDefenseButton("D2"));
+    await screen.findByText(
+      "推演完成｜路径 A 已阻断 · 路径 B 已阻断 · 告警 2 条"
+    );
+
+    fireEvent.click(screen.getByText("预设 B：O 关 T 有"));
+    await waitFor(() =>
+      expect(screen.queryByText(/推演完成｜/)).not.toBeInTheDocument()
+    );
+    expect(screen.getByText(/尚未运行/)).toBeInTheDocument();
+  });
+
   it("同条件下显示基线 vs 当前对比", async () => {
     postEvaluationMock.mockImplementation((input: RunInput) =>
       Promise.resolve(makeResult(input))
