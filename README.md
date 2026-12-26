@@ -37,7 +37,7 @@ npm.cmd run dev:web
 
 ### 开发与验证材料
 
-- [Prompt 链索引](evidence/README.md) 收录省赛 01–04、国赛引导实验 05–07 的原始对话及整理稿；链 06、07 已入库，国赛 Day 9、Day 11 的 Trae 原始对话尚待导出，现有每日日志保留；Day 10 由 Codex 更新 README 并实测，证据见当日日志。
+- [Prompt 链索引](evidence/README.md) 收录省赛 01–04、国赛 05–08 的原始对话及整理稿；国赛 Day 9 与 Day 11 的 Trae 对话见链 08 原始导出，现有每日日志保留；Day 10 由 Codex 更新 README 并实测，证据见当日日志。
 - [国赛 Day 9 试玩与修后复验](docs/国赛_Day09_交互检查与轻量试玩.md)；[国赛 Day 10 干净目录复现](docs/国赛_Day10_干净目录复现.md)；[国赛 Day 11 全仓回归与版本冻结](docs/国赛_Day11_全仓回归与版本冻结.md)。
 - 省赛技术 PDF、作品介绍及原复现数据分别见 `deliverables/` 与 [省赛 Day 18 记录](docs/Day18_最终版复现.md)，省赛 PDF 原件保留。国赛版已导出为 [国赛技术文档 PDF](deliverables/国赛_技术文档.pdf)（19 页）和 [国赛作品介绍 PDF](deliverables/国赛_作品介绍.pdf)（11 页）。
 
